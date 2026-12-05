@@ -28,8 +28,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const MAX_BYTES = 8192;
-// KINDS[component][kind][eventVersion] is an exact payload schema: key -> list of allowed strings, "string" (up to 256 characters)
-// or "number" (a finite number).
+// KINDS[component][kind][eventVersion] is an exact payload schema: key -> list of allowed strings, "string" (up to 256 characters),
+// "number" (a finite number), "boolean" (true or false) or "number-or-null" (a finite number, or null when none was read).
 // A producer adds its own entry, with its own exclusions: no code, prompts, file contents, transcripts, command output or credentials.
 export const KINDS = {
   compactor: { advice: { 1: { advice: ["COMPACT", "CLEAR"] } } },
@@ -39,6 +39,15 @@ export const KINDS = {
     session: { 1: { session: "string", start: "string", end: "string", duration_s: "number" } },
     step: { 1: { step: "string", outcome: "string", task: "string", project: "string" } },
   },
+  // Close (CR-237 slice 3): the task name the developer supplied, whether the work was finished, the count of uncommitted entries
+  // (null when Git was unavailable) and whether the task practice is installed.
+  close: { close: { 1: { task: "string", finished: "boolean", uncommitted: "number-or-null", task_practice: "boolean" } } },
+  // Test runs (CR-237 slice 3): whether the run passed, the counts read from a summary line (null when none was read) and the duration.
+  test_runner: { run: { 1: { ok: "boolean", passed: "number-or-null", failed: "number-or-null", duration_ms: "number" } } },
+  // Change-admission refusals (CR-237 slice 4): the outcome (always refused), the reason code the decision returned, and the cited change ids as
+  // one space-separated string (the table has no list rule, so the checker drops trailing whole ids until the string fits 256 characters).
+  // Never the commit message, a path or a record's contents.
+  change_admission: { refusal: { 1: { outcome: ["refused"], reason: ["unsupported_form", "missing_citation", "missing_record", "not_admitted"], cited_ids: "string" } } },
 };
 // Old per-skill record files that are read alongside the stream. A later slice adds a row here, not a reader.
 const LEGACY = [{
@@ -53,6 +62,19 @@ const LEGACY = [{
   file: "step-ledger.jsonl", component: "sessions", kind: "step", keys: ["outcome", "project", "step", "task", "tokens", "ts"],
   valid: (r) => ["ts", "step", "outcome", "project", "task"].every((k) => typeof r[k] === "string") && r.tokens === null,
   toData: (r) => ({ step: r.step, outcome: r.outcome, task: r.task, project: r.project }),
+}, {
+  file: "closes.jsonl", component: "close", kind: "close", keys: ["finished", "task", "task_practice", "ts", "uncommitted"],
+  valid: (r) => typeof r.ts === "string" && typeof r.task === "string" && typeof r.finished === "boolean" && typeof r.task_practice === "boolean" && (r.uncommitted === null || Number.isFinite(r.uncommitted)),
+  toData: (r) => ({ task: r.task, finished: r.finished, uncommitted: r.uncommitted, task_practice: r.task_practice }),
+}, {
+  file: "test-runs.jsonl", component: "test_runner", kind: "run", keys: ["duration_ms", "failed", "ok", "passed", "ts"],
+  valid: (r) => typeof r.ts === "string" && typeof r.ok === "boolean" && Number.isFinite(r.duration_ms) && (r.passed === null || Number.isFinite(r.passed)) && (r.failed === null || Number.isFinite(r.failed)),
+  toData: (r) => ({ ok: r.ok, passed: r.passed, failed: r.failed, duration_ms: r.duration_ms }),
+}, {
+  // This old file names its time `time`, not `ts`: tsKey says which key holds it.
+  file: "admissions.jsonl", component: "change_admission", kind: "refusal", keys: ["cited_ids", "outcome", "reason", "time"], tsKey: "time",
+  valid: (r) => typeof r.time === "string" && r.outcome === "refused" && ["unsupported_form", "missing_citation", "missing_record", "not_admitted"].includes(r.reason) && Array.isArray(r.cited_ids) && r.cited_ids.every((id) => typeof id === "string"),
+  toData: (r) => ({ outcome: r.outcome, reason: r.reason, cited_ids: r.cited_ids.join(" ") }),
 }];
 const ENVELOPE = ["component", "data", "event_version", "id", "kind", "ts", "v"];
 const CONTENDED = ["EEXIST", "EPERM", "EACCES", "EBUSY"];
@@ -64,7 +86,7 @@ const plain = (o) => typeof o === "object" && o !== null && !Array.isArray(o);
 const sameKeys = (o, keys) => JSON.stringify(Object.keys(o).sort()) === JSON.stringify([...keys].sort());
 const schemaFor = (c, k, v) => KINDS[c]?.[k]?.[v]; // rule: kinds-table
 const schemaOk = (s) => plain(s);
-const valueOk = (rule, v) => Array.isArray(rule) ? typeof v === "string" && rule.includes(v) : rule === "number" ? Number.isFinite(v) : rule === "string" && typeof v === "string" && v.length <= 256; // rule: number-rule
+const valueOk = (rule, v) => Array.isArray(rule) ? typeof v === "string" && rule.includes(v) : rule === "number" ? Number.isFinite(v) : rule === "boolean" ? typeof v === "boolean" : rule === "number-or-null" ? v === null || Number.isFinite(v) : rule === "string" && typeof v === "string" && v.length <= 256; // rule: number-rule
 function payloadOk(schema, data) {
   if (!plain(data) || !sameKeys(data, Object.keys(schema))) return false;
   return Object.entries(schema).every(([key, rule]) => valueOk(rule, data[key]));
@@ -202,7 +224,7 @@ function legacyParser(entry) {
     let o;
     try { o = JSON.parse(line); } catch { return BAD; }
     if (!plain(o) || !sameKeys(o, entry.keys) || !entry.valid(o)) return BAD;
-    return { source: entry.file, ts: o.ts, component: entry.component, kind: entry.kind, data: entry.toData(o) };
+    return { source: entry.file, ts: o[entry.tsKey ?? "ts"], component: entry.component, kind: entry.kind, data: entry.toData(o) };
   };
 }
 function scan(dir, dirReason, name, parseLine) {
@@ -265,4 +287,85 @@ export function readEvents(projectDir) {
   } catch (error) {
     return { rows: [], health: { "events.jsonl": { state: "unreadable", reason: `Could not read the records: ${error.message}`, malformed: 0, unsupported: 0, incompleteTail: false } } };
   }
+}
+
+// ── The ownership record (CR-237 slice 5) ────────────────────────────────────────────────────────────────────────────────────
+// .devgenie/ownership.json is a current-state snapshot of what DevGenie installed: { v: 1, practices: { <practice>: <that practice's install record> } }.
+// It is kept apart from the event stream on purpose: the stream is lossy (ADR-0009), so it is never the authority for what uninstall may remove.
+// Each function returns a result and never throws. There is no lock: two installers writing at once can lose one entry (a stated limit).
+export const OWNERSHIP_FILE = ".devgenie/ownership.json";
+const ownershipPaths = (projectDir) => ({ dir: path.join(projectDir, ".devgenie"), file: path.join(projectDir, ".devgenie", "ownership.json") });
+
+/** { ok: true, practices } (empty when the file is absent), or { ok: false, message } for a link, a non-regular or hard-linked file, or a malformed one. */
+export function readOwnership(projectDir) {
+  try {
+    const { dir, file } = ownershipPaths(projectDir);
+    const dst = lstatOrNull(dir);
+    const dirReason = dst ? unsafe(dst, true) : null;
+    if (dirReason) return fail("unsafe-path", `${dir} ${dirReason}`);
+    const st = dst ? lstatOrNull(file) : null;
+    if (!st) return { ok: true, practices: {} };
+    const reason = unsafe(st, false);
+    if (reason) return fail("unsafe-path", `${file} ${reason}`);
+    let o;
+    try { o = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fail("malformed", `${file} is not valid JSON`); }
+    if (!plain(o) || o.v !== 1 || !plain(o.practices) || !Object.values(o.practices).every(plain)) return fail("malformed", `${file} is not a version 1 ownership record`);
+    return { ok: true, practices: o.practices };
+  } catch (error) { return fail("io-error", `Could not read the ownership record: ${error.message}`); }
+}
+
+/** null when writeOwnership could succeed now, else { message }. Probes with a scratch file that it removes; a folder it had to create is removed again. */
+export function ownershipWritable(projectDir) {
+  const { dir } = ownershipPaths(projectDir);
+  const probe = path.join(dir, `ownership.json.tmp-${process.pid}-probe`);
+  let made = false;
+  let probed = false;
+  try {
+    const read = readOwnership(projectDir);
+    if (!read.ok) return { message: read.message };
+    if (!lstatOrNull(dir)) { fs.mkdirSync(dir); made = true; }
+    fs.writeFileSync(probe, "", { flag: "wx" });
+    probed = true;
+    return null;
+  } catch (error) { return { message: `${error.message}` }; } // rule: probe-before-write
+  finally {
+    try { if (probed) fs.rmSync(probe, { force: true }); } catch { /* best effort */ }
+    try { if (made) fs.rmdirSync(dir); } catch { /* a leftover folder is harmless */ }
+  }
+}
+
+function saveOwnership(projectDir, practices) {
+  const { dir, file } = ownershipPaths(projectDir);
+  const tmp = `${file}.tmp-${process.pid}`;
+  let staged = false;
+  try {
+    if (Object.keys(practices).length === 0) { fs.rmSync(file, { force: true }); return { ok: true }; }
+    const refused = prepareDirectory(dir);
+    if (refused) return refused;
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, practices }, null, 2) + "\n", { flag: "wx" });
+    staged = true;
+    fs.renameSync(tmp, file);
+    return { ok: true };
+  } catch (error) {
+    try { if (staged) fs.rmSync(tmp, { force: true }); // rule: owned-staging-cleanup
+    } catch { /* nothing more to do */ }
+    return fail("io-error", `Could not write the ownership record: ${error.message}`);
+  }
+}
+
+/** Sets one practice's entry (the whole file is rewritten through a scratch file and a rename). { ok: true } or { ok: false, message }. */
+export function writeOwnership(projectDir, practice, record) {
+  const read = readOwnership(projectDir);
+  if (!read.ok) return read;
+  if (typeof practice !== "string" || !plain(record)) return fail("invalid-event", "An ownership entry needs a practice name and an object.");
+  return saveOwnership(projectDir, { ...read.practices, [practice]: record });
+}
+
+/** Deletes one practice's entry, and the file when none is left. A missing entry is { ok: true }. */
+export function removeOwnership(projectDir, practice) {
+  const read = readOwnership(projectDir);
+  if (!read.ok) return read;
+  if (!Object.hasOwn(read.practices, practice)) return { ok: true };
+  const { [practice]: _gone, ...rest } = read.practices;
+  return saveOwnership(projectDir, rest);
 }

@@ -2,19 +2,51 @@
 // test-gate.mjs - the project's test gate. Installed by the /devgenie:test skill as .devgenie/test-gate.mjs.
 //
 // Runs the project's own test command (named in .devgenie/test-gate.json, beside this file), exits as that command does,
-// and records each completed run: one JSON line in .devgenie/test-runs.jsonl and the latest in .devgenie/test-receipt.json.
-// Neither holds the command's output or the command itself. It is a plain runner: it knows nothing about any test framework
+// and records each completed run: one closed-envelope event in the project's shared history .devgenie/events.jsonl, written through
+// the records library the installer copies beside this file as .devgenie/local-records.mjs, and the latest run in
+// .devgenie/test-receipt.json. Neither holds the command's output or the command itself. It is a plain runner: it knows nothing about any test framework
 // beyond reading a summary line for the counts. A run killed before it ends leaves no row.
 //
 // Exit codes: the command's own; 1 when the command ended by a signal or could not start; 2 when the gate is not configured
-// (nothing ran, nothing is recorded); 3 when the command passed but a report could not be written.
+// or a project path is unsafe (nothing ran, no history or receipt; unsafe-path refusal writes no hook result either);
+// 3 when the command passed but the receipt could not be written. A history that cannot be written never changes the exit
+// code: the gate prints a plain message on every such run and exits as the command did. A safe unconfigured gate may tell
+// the hook { ran: false }; the hook allows that. Unsafe refusal leaves no result and the hook blocks the commit.
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, renameSync as renameOnce, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { lstatSync, readFileSync, realpathSync, renameSync as renameOnce, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const dir = dirname(fileURLToPath(import.meta.url));
-const root = dirname(dir);
+const dir = dirname(fileURLToPath(import.meta.url)); // real module folder
+const root = dirname(dirname(resolve(process.argv[1]))); // unresolved launch path
+function refuseUnsafe(reason) {
+  console.error(`The test gate is not set up: ${reason}.`);
+  process.exit(2);
+}
+function gateFolderSafe() {
+  try {
+    const projectStat = lstatSync(root);
+    const folder = join(root, ".devgenie");
+    const st = lstatSync(folder);
+    return projectStat.isDirectory() && !projectStat.isSymbolicLink()
+      && st.isDirectory() && !st.isSymbolicLink()
+      && realpathSync(folder) === realpathSync(dir);
+  } catch { return false; }
+}
+if (!gateFolderSafe()) refuseUnsafe("unsafe project folder"); // rule: gate-root
+function checkGateLeaves() {
+  for (const name of ["test-gate.json", "local-records.mjs"]) {
+    try {
+      const p = join(dir, name);
+      const st = lstatSync(p);
+      if (!st.isFile() || st.isSymbolicLink()
+          || realpathSync(dirname(p)) !== realpathSync(dir)) refuseUnsafe("unsafe project file");
+    } catch (e) {
+      if (e.code !== "ENOENT") refuseUnsafe("unsafe project file");
+    }
+  }
+}
+checkGateLeaves(); // rule: gate-leaves
 
 // Two gates finishing together can make the receipt rename fail for a moment on Windows (a sharing error). Retry those a
 // bounded number of times; any other error, or the last failure, is thrown unchanged.
@@ -35,7 +67,13 @@ const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 function tellHook(result) {
   const p = process.env.DEVGENIE_TEST_GATE_RESULT_FILE;
   if (!p) return;
-  try { writeFileSync(p, JSON.stringify(result)); } catch { /* the hook then reports that no result came back */ }
+  try {
+    if (realpathSync(dirname(p)) !== realpathSync(dir)) return; // rule: result-parent
+    try {
+      if (lstatSync(p).isSymbolicLink()) return; // rule: result-no-link
+    } catch (e) { if (e.code !== "ENOENT") return; }
+    writeFileSync(p, JSON.stringify(result), { flag: "wx" }); // rule: result-exclusive
+  } catch { /* the hook then reports that no result came back */ }
 }
 
 function notConfigured(reason) {
@@ -52,6 +90,11 @@ try {
   notConfigured("test-gate.json is missing or is not valid JSON");
 }
 if (typeof command !== "string" || command.trim() === "") notConfigured("test-gate.json has no test command");
+
+// The records library sits beside this file once the installer has copied it; without it the command still runs and every run says so.
+let record = null;
+let recordProblem = null;
+try { ({ appendEvent: record } = await import(pathToFileURL(join(dir, "local-records.mjs")).href)); if (typeof record !== "function") throw new TypeError("no appendEvent"); } catch { record = null; recordProblem = "the records library .devgenie/local-records.mjs is missing or cannot be loaded; run /devgenie:test again to restore it"; } // rule: library-load
 
 /** The last unambiguous summary line in the output tail, as counts; nulls when there is none. */
 function parseCounts(text) {
@@ -92,15 +135,11 @@ function finish(exitCode) {
   const ts = new Date().toISOString();
   const duration_ms = Date.now() - started;
   let reportFailed = false;
-  try {
-    appendFileSync(join(dir, "test-runs.jsonl"), `${JSON.stringify({ ts, ok, passed: counts.passed, failed: counts.failed, duration_ms })}\n`);
-  } catch {
-    reportFailed = true;
-    console.error("The test gate could not write .devgenie/test-runs.jsonl.");
-  }
+  const history = record === null ? { ok: false, message: recordProblem } : record(root, { component: "test_runner", kind: "run", data: { ok, passed: counts.passed, failed: counts.failed, duration_ms } }); // rule: history-write
+  if (!history.ok) console.error(`The test gate could not record this run in the history: ${history.message}`); // rule: history-message
   try {
     const tmp = join(dir, `test-receipt.json.tmp-${process.pid}`);
-    writeFileSync(tmp, `${JSON.stringify({ ts, ok, exit_code: exitCode, passed: counts.passed, failed: counts.failed, duration_ms }, null, 2)}\n`);
+    writeFileSync(tmp, JSON.stringify({ ts, ok, exit_code: exitCode, passed: counts.passed, failed: counts.failed, duration_ms }, null, 2) + "\n", { flag: "wx" }); // rule: receipt-exclusive
     renameSync(tmp, join(dir, "test-receipt.json"));
   } catch {
     reportFailed = true;

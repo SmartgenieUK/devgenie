@@ -137,7 +137,7 @@ async function main() {
     // A refusal stays a refusal whatever happens to its record.
     try {
       console.error(result.reason);
-      try { checker.logRefusal(root, result); } catch { note("the refusal record could not be written; the call is still refused"); }
+      try { checker.logRefusal(root, result); } catch (error) { note(`the refusal record could not be written: ${error.message}; the call is still refused`); }
     } finally {
       process.exit(2);
     }

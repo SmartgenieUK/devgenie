@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // task.mjs - install, set, show and report the active-task pointer for ONE project.
 //
-//   node task.mjs install <kit-dir>   add the CLAUDE.md block from the fetched kit and wire the hooks (opt-in, safe to repeat)
+//   node task.mjs install <kit-dir> [--without-ownership-record]   add the CLAUDE.md block from the fetched kit and wire the hooks (opt-in, safe to repeat)
 //   node task.mjs uninstall   undo exactly what install added
 //   node task.mjs set <name>  point the ACTIVE TASK line at <name> (or 'none')
 //   node task.mjs show        print the current task and its totals so far
@@ -9,12 +9,13 @@
 //   node task.mjs off | on    switch both hooks off (and back on) for this project without uninstalling
 //
 // The project is $CLAUDE_PROJECT_DIR, else the current directory. Everything is project-scoped: nothing is written
-// to the plugin, to user settings or outside the project. Exit 0 on success, 1 with one plain message on a refusal.
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync, rmSync } from "node:fs";
+// to the plugin, to user settings or outside the project. Exit 0 on success, 1 with one plain message on a refusal, 3 when the
+// ownership record (.devgenie/ownership.json, where install records what it added) cannot be written and the developer must choose.
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync, rmSync, statSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { POINTER_RE, readPointer, writeReport } from "./task-report.mjs";
 
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,6 +23,16 @@ const HOOK_FILES = ["check-pointer.mjs", "task-report.mjs", "record-tokens.sh"];
 const START = "<!-- task-pointer:start -->";
 const END = "<!-- task-pointer:end -->";
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const CARRY_ON = "--without-ownership-record";
+const LIBRARY = join(SKILL_DIR, "..", "..", "scripts", "local-records.mjs"); // the same layout in the repository and in the plugin
+const warning = (cause) => [
+  `DevGenie could not write its ownership record (${cause}).`,
+  "/devgenie:uninstall will NOT be able to remove what this install adds unless that is fixed.",
+  "Ask the developer which of three things to do, and do nothing until they answer:",
+  "  1. Fix the cause, then run this command again.",
+  `  2. Carry on without fixing it: run this command again with ${CARRY_ON}. Uninstall will then leave what it installs.`,
+  "  3. Quit: stop here.",
+].join("\n");
 
 // The two settings entries. The ledger entry is added only when the project has no ledger hook of its own.
 const POINTER_CMD = 'node "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-pointer.mjs"';
@@ -72,19 +83,43 @@ function removeEntry(settings, event, command) {
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
 }
 
-const MANIFEST = () => path(".devgenie", "task-pointer.json");
+const MANIFEST = () => path(".devgenie", "task-pointer.json"); // the older install record: still read, never written by an install, removed by an uninstall
 
-async function install(kitDir) {
+// The ownership record is read and written through the shared records library, so a plugin without it is refused before anything is read or written.
+async function loadLibrary() {
+  if (!existsSync(LIBRARY)) refuse("The DevGenie records library is missing from this plugin, so nothing was changed. Reinstall the DevGenie plugin."); // rule: library-guard
+  return import(pathToFileURL(LIBRARY).href);
+}
+
+/** The install record: the task entry of the ownership record, else the older .devgenie/task-pointer.json, else null. */
+function loadRecord(library, undo) {
+  const found = library.readOwnership(proj); // on an install an unreadable record is the probe's to report
+  if (undo && !found.ok) refuse(`${found.message}, so nothing was changed.`);
+  const entry = found.ok ? found.practices.task : undefined; // rule: ownership-first
+  if (entry !== undefined) return entry;
+  const old = readText(MANIFEST());
+  return old === null ? null : JSON.parse(old);
+}
+
+async function install(kitDir, carryOn) {
   const blockFile = kitDir ? join(kitDir, "claude-block.md") : "";
   if (!blockFile || !existsSync(blockFile)) refuse("install needs the fetched kit: pass the folder that holds claude-block.md (the skill fetches it from DevGenie first).");
   const blockText = readFileSync(blockFile, "utf8");
   if (!blockText.includes(START) || !blockText.includes(END)) refuse("claude-block.md in the kit is not a task pointer block, so nothing was changed.");
   const settings = readSettings(); // refuses before any change when the file cannot be parsed
+  const library = await loadLibrary();
+  const prior = loadRecord(library, false) ?? {};
+  // A .devgenie that is a file cannot hold anything, with or without the flag: refuse it plainly before the probe.
+  if (existsSync(path(".devgenie")) && !statSync(path(".devgenie")).isDirectory()) refuse(".devgenie exists but is not a folder, so nothing was changed. Move it aside, then run this again."); // rule: dot-devgenie-folder
+  const probe = library.ownershipWritable(proj); // rule: probe-before-write
+  if (probe) {
+    console.error(warning(probe.message));
+    if (!carryOn) process.exit(3); // rule: write-failure-loud
+  }
   try {
     const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
     await recordProject(proj);
   } catch {}
-  const prior = JSON.parse(readText(MANIFEST()) ?? "{}");
   const manifest = { block: false, files: {}, settings: [] };
   const done = [];
   const written = new Set();
@@ -118,6 +153,11 @@ async function install(kitDir) {
     } else if (readFileSync(dest, "utf8") === readFileSync(src, "utf8")) {
       if (prior.files?.[f]) manifest.files[f] = prior.files[f];
       done.push(`.claude/hooks/${f}: already there`);
+    } else if (prior.files?.[f] === sha(dest)) { // rule: refresh-unedited (our own older copy, unchanged since install, is brought up to date)
+      copyFileSync(src, dest);
+      written.add(`.claude/hooks/${f}`);
+      manifest.files[f] = sha(dest);
+      done.push(`.claude/hooks/${f}: updated`);
     } else {
       conflicts.add(f);
       done.push(`.claude/hooks/${f}: left as it is (a different file is already there)`);
@@ -161,9 +201,16 @@ async function install(kitDir) {
   mkdirSync(path(".claude"), { recursive: true });
   writeFileSync(path(".claude", "settings.json"), JSON.stringify(settings, null, 2) + "\n");
   written.add(".claude/settings.json");
-  mkdirSync(path(".devgenie"), { recursive: true });
-  writeFileSync(MANIFEST(), JSON.stringify(manifest, null, 2) + "\n");
-  written.add(".devgenie/task-pointer.json");
+  if (!probe) {
+    const saved = library.writeOwnership(proj, "task", manifest);
+    if (!saved.ok) { // the probe passed but the write failed (a race): say what this run left behind
+      console.error(warning(saved.message));
+      console.error("This run had already written:");
+      for (const item of written) console.error(`  ${item}`);
+      process.exit(3);
+    }
+    written.add(".devgenie/ownership.json");
+  }
 
   const result = spawnSync("git", ["check-ignore", "-z", "--stdin"], {
     cwd: proj, input: [...written].join("\0") + "\0", encoding: "utf8", timeout: 3000, windowsHide: true,
@@ -174,14 +221,30 @@ async function install(kitDir) {
     done.push(`warning: git ignores ${ignoredWrites.join(", ")}, so those files will not be shared; each developer must run /devgenie:task install once in their own clone.`);
   }
 
+  if (probe) { // carried on without fixing: no record anywhere, and the developer is told what uninstall will leave
+    done.push("Installed without an ownership record. /devgenie:uninstall will not remove these:");
+    for (const item of written) done.push(`  ${item}`);
+  }
   done.forEach((l) => say(l));
   say("The hooks start working in your next session. To undo all of this: node task.mjs uninstall");
 }
 
-function uninstall() {
-  const text = readText(MANIFEST());
-  if (text === null) return say("Nothing to undo: no install is recorded for this project.");
-  const m = JSON.parse(text);
+async function uninstall() {
+  const library = await loadLibrary();
+  const m = loadRecord(library, true);
+  if (m === null) return say("Nothing to undo: no install is recorded for this project.");
+  function preflightHookUndo(record) {
+    const reject = (destination) => refuse("Refusing uninstall: " + destination + " is not a recorded hook name or is a linked hook destination, so nothing was changed.");
+    const names = Object.keys(record.files ?? {});
+    for (const name of names) if (!HOOK_FILES.includes(name)) reject(name);
+    for (const destination of [path(".claude"), path(".claude", "hooks"), ...names.map((name) => path(".claude", "hooks", name))]) {
+      let st;
+      try { st = lstatSync(destination); }
+      catch (e) { if (e.code === "ENOENT") continue; reject(destination); }
+      if (st.isSymbolicLink()) reject(destination);
+    }
+  }
+  preflightHookUndo(m); // rule: task-undo-boundary
   if (m.block) {
     const md = readText(path("CLAUDE.md")) ?? "";
     const a = md.indexOf(START);
@@ -208,6 +271,8 @@ function uninstall() {
     rmSync(p);
     say(`.claude/hooks/${f}: removed`);
   }
+  const dropped = library.removeOwnership(proj, "task");
+  if (!dropped.ok) refuse(dropped.message);
   rmSync(MANIFEST(), { force: true });
   rmSync(path(".devgenie", "task-pointer.off"), { force: true });
   say("Left in place: metrics/token-ledger.jsonl and .devgenie/tasks.jsonl (your records).");
@@ -251,16 +316,19 @@ function report() {
   say("Written to .devgenie/tasks.jsonl");
 }
 
-const [cmd, arg] = process.argv.slice(2);
+const [cmd, ...rest] = process.argv.slice(2);
+const carryOn = rest.includes(CARRY_ON);
+const [arg] = rest.filter((a) => a !== CARRY_ON);
 try {
-  if (cmd === "install") await install(arg);
-  else if (cmd === "uninstall") uninstall();
+  if (carryOn && cmd !== "install") refuse(`${CARRY_ON} goes only with install, so nothing was changed.`);
+  if (cmd === "install") await install(arg, carryOn);
+  else if (cmd === "uninstall") await uninstall();
   else if (cmd === "set") set(arg);
   else if (cmd === "show") show();
   else if (cmd === "report") report();
   else if (cmd === "off") off();
   else if (cmd === "on") on();
-  else refuse("Usage: node task.mjs install <kit-dir> | uninstall | set <name> | show | report | off | on");
+  else refuse("Usage: node task.mjs install <kit-dir> [--without-ownership-record] | uninstall | set <name> | show | report | off | on");
 } catch (err) {
   process.stderr.write(`${err instanceof Refusal ? "" : "task: unexpected failure: "}${err.message}\n`);
   process.exit(1);

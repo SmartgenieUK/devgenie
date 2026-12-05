@@ -82,7 +82,10 @@ jq -s -c \
 # Refresh the per-task report so it includes this session, only when task-report.mjs is in our install record
 # with the hash we installed (never execute a colliding or modified script). Best effort: never changes exit status.
 report="$proj/.claude/hooks/task-report.mjs"
-expected_sha=$(jq -r '.files["task-report.mjs"] // empty' "$proj/.devgenie/task-pointer.json" 2>/dev/null | tr -d '\r' || true)
+expected_sha=$(jq -r '.practices.task.files["task-report.mjs"] // empty' "$proj/.devgenie/ownership.json" 2>/dev/null | tr -d '\r' || true)
+if [ -z "$expected_sha" ]; then
+  expected_sha=$(jq -r '.files["task-report.mjs"] // empty' "$proj/.devgenie/task-pointer.json" 2>/dev/null | tr -d '\r' || true)
+fi
 actual_sha=""
 if [ -n "$expected_sha" ] && [ -f "$report" ]; then
   actual_sha=$(node -e 'const {createHash}=require("node:crypto"),{readFileSync}=require("node:fs");process.stdout.write(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' "$report" 2>/dev/null || true)
