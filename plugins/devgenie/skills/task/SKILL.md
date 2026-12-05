@@ -14,7 +14,7 @@ If install says git ignores files, every developer runs these steps once in thei
 
 1. Call the `get_kit_files` tool with practice `task`. If it is unavailable or refuses, show the user its message and stop.
 2. Write each returned file under `.devgenie/kit/task/`, keeping its path.
-3. Run `node "${CLAUDE_SKILL_DIR}/scripts/task.mjs" install .devgenie/kit/task` and report its output as written.
+3. Run `node "${CLAUDE_SKILL_DIR}/scripts/task.mjs" install .devgenie/kit/task` and report its output as written. If the script exits 3, show its message to the developer and ask which of its three choices they want; add `--without-ownership-record` to the same command only if they choose to carry on without fixing it.
 4. Follow the returned `instructions` for the rest of the work.
 
 Run `node "${CLAUDE_SKILL_DIR}/scripts/task.mjs" uninstall` to remove what install added.

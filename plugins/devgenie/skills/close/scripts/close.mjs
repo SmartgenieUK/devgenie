@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Local mechanics: inspect a project or append a supplied close record, using the sibling task setter when requested.
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+// Local mechanics: inspect a project or record a supplied close event, using the sibling task setter when requested.
+// The event goes through the shared local-records library into .devgenie/events.jsonl. Nothing here is enforced by the record, so a
+// recording problem never blocks the developer (exit 0); it is never silent either: every failed write prints a plain message.
+// A usage mistake, an escaping log path or a failed task-pointer set is a refusal, made before the row, and still exits 1.
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +20,20 @@ function fail(message) {
 
 function refuse(message) {
   throw new Error(message);
+}
+
+function notRecorded(message) {
+  console.error(`close: The close was not recorded: ${message.replace(/[\r\n]+/g, " ")}${pointerChanged ? " The task pointer was already changed." : ""}`); // rule: fail-open-record
+}
+
+// Records the close through the library that sits beside skills/ in the plugin; any failure is said and never changes the exit code.
+async function record(task, finished, count, installed) {
+  let appendEvent;
+  try { ({ appendEvent } = await import(new URL("../../../scripts/local-records.mjs", import.meta.url).href)); if (typeof appendEvent !== "function") throw new TypeError("no appendEvent"); }
+  catch { return notRecorded("the DevGenie records library could not be loaded. Reinstall the DevGenie plugin."); }
+  const result = appendEvent(project, { component: "close", kind: "close", data: { task, finished, uncommitted: count, task_practice: installed } });
+  if (!result.ok) return notRecorded(result.message);
+  console.log(`Recorded close for ${task} in .devgenie/events.jsonl.`);
 }
 
 function activeTask() {
@@ -59,13 +76,13 @@ function showStatus(status) {
   }
 }
 
-function insideProject(target) {
+function insideProject(target, uninspectableOk = false) {
   const root = realpathSync(project);
   let probe = target, info;
   for (;;) {
     try { info = lstatSync(probe); break; }
     catch (e) {
-      if (e.code !== "ENOENT") throw e;
+      if (e.code !== "ENOENT") { if (uninspectableOk) return; throw e; } // rule: uninspectable-log-path - the library's own write then says so, and the close still exits 0
       probe = dirname(probe);
     }
   }
@@ -74,7 +91,7 @@ function insideProject(target) {
   if (real !== root && !real.startsWith(root + sep)) refuse("Refused a close log path outside the project.");
 }
 
-function main() {
+async function main() {
   const [command, ...args] = process.argv.slice(2);
   if (command === "check") {
     if (args.length) refuse("Use check without arguments.");
@@ -87,8 +104,8 @@ function main() {
     if (args[1] === "unfinished" && args.length === 3) refuse("Unfinished work cannot supply a next task.");
   } else refuse("Use check or log <task|none> <finished|unfinished> [next-task].");
 
-  const logPath = join(project, ".devgenie", "closes.jsonl");
-  if (command === "log") insideProject(logPath);
+  const logPath = join(project, ".devgenie", "events.jsonl");
+  if (command === "log") insideProject(logPath, true);
   const active = activeTask();
   const installed = existsSync(taskScript) && active !== null;
   const status = statusSnapshot();
@@ -110,15 +127,10 @@ function main() {
     if (result.error || result.status !== 0) refuse("Task set failed; no close row was written.");
     pointerChanged = true;
   }
-  mkdirSync(dirname(logPath), { recursive: true });
-  appendFileSync(logPath, JSON.stringify({
-    ts: new Date().toISOString(), task, finished,
-    uncommitted: status.count, task_practice: installed,
-  }) + "\n", "utf8");
-  console.log(`Recorded close for ${task} in .devgenie/closes.jsonl.`);
+  await record(task, finished, status.count, installed);
 }
 
-try { main(); }
+try { await main(); }
 catch (e) {
   fail(`${e.message}${pointerChanged ? " The task pointer may already have changed; the close row could not be written." : ""}`);
 }

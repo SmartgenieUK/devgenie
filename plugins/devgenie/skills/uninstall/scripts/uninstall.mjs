@@ -16,8 +16,10 @@ const STAGED = [
   ".devgenie/kit-incoming/cac/files/ADMISSION.md",
   ".devgenie/kit-incoming/cac/files/cac-check.mjs",
 ];
-const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "step-ledger.jsonl"].map((p) => ".devgenie/" + p);
-const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/cac", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/kit-incoming", ".devgenie/sessions"];
+const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "step-ledger.jsonl", "events.jsonl", "ownership.json"].map((p) => ".devgenie/" + p);
+const OWNERSHIP = ".devgenie/ownership.json";
+const OWNABLE = ["sessions", "cac", "test", "task"]; // the practices whose install record has moved into the ownership record; the others keep their own file
+const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/cac", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
 const BUILT = ["state.json", "config.json", "intake.json", "gate.json", "profile.json", "design.json", "gate-ledger.jsonl"].map((p) => ".devgenie/" + p)
   .concat([".claude/statusline.mjs", ".claude/hooks/record-tokens.sh"]);
 const PRACTICES = [
@@ -54,6 +56,7 @@ function validPath(p) {
   if (!safeRelative(p)) refuse("An install record names an unsafe project path.");
   return p;
 }
+const kitDestination = (name, path) => (name === "raise" ? ".devgenie/kit/raise/" : "") + path.slice(6);
 function jsonAt(p, name) {
   try { return JSON.parse(readFileSync(join(p.root, name), "utf8")); }
   catch { refuse("Cannot read the saved record at " + name + "."); }
@@ -67,20 +70,31 @@ function readRecords(p) {
   add(".devgenie/cac.install.json.tmp-" + process.pid);
   add(".devgenie/briefs.jsonl.tmp");
   for (const name of p.entry?.created ?? []) { if (!CREATED_PATHS.includes(name)) refuse("Unsafe created path."); add(name, ![SETTINGS, "CLAUDE.md"].includes(name)); }
+  let owned = {};
+  const ownStat = info(join(p.root, OWNERSHIP));
+  if (ownStat) {
+    if (ownStat.isSymbolicLink() || !ownStat.isFile()) refuse("The ownership record is linked or cannot be checked.");
+    const o = jsonAt(p, OWNERSHIP);
+    if (!plain(o) || o.v !== 1 || !plain(o.practices)) refuse("The ownership record has an unexpected shape.");
+    for (const name of Object.keys(o.practices)) if (!OWNABLE.includes(name)) refuse("The ownership record names a practice this version cannot remove."); // rule: known-practices
+    owned = o.practices;
+  }
   const hashOk = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
   const booleans = (r, keys) => { if (keys.some((k) => typeof r[k] !== "boolean")) refuse("An install record has an unexpected flag."); };
   for (const [name, marker, script] of PRACTICES) {
     add(marker);
-    if (!info(join(p.root, marker))) continue;
-    const r = jsonAt(p, marker);
+    const fromOwnership = Object.hasOwn(owned, name); // rule: ownership-first
+    if (!fromOwnership && !info(join(p.root, marker))) continue;
+    const r = fromOwnership ? owned[name] : jsonAt(p, marker); // rule: ownership-wins
     if (!plain(r)) refuse("An install record is not an object.");
     if (name === "raise" || name === "coarch") {
       if (!Array.isArray(r.files) || !r.files.length) refuse("A saved kit has no checkable files list.");
       const seen = new Set();
       for (const f of r.files) {
         if (!plain(f) || typeof f.body !== "string") refuse("A saved kit has an uncheckable body.");
-        add(f.path);
-        if (seen.has(f.path) || (name === "raise" && !f.path.startsWith(".devgenie/kit/"))) refuse("A saved kit has an unsafe or duplicate path.");
+        validPath(f.path);
+        if (seen.has(f.path) || !f.path.startsWith("files/") || !safeRelative(f.path.slice(6))) refuse("A saved kit has an unsafe or duplicate path.");
+        add(kitDestination(name, f.path));
         seen.add(f.path);
       }
     } else {
@@ -90,7 +104,7 @@ function readRecords(p) {
         if (name === "task") { validPath(file); add(".claude/hooks/" + file); }
         else add(file);
         if (name === "sessions" && !["statusline", "session-end", "step-log", "local-records"].some((f) => file === ".devgenie/sessions/" + f + ".mjs")) refuse("Unexpected session output path.");
-        if (name === "cac" && ![".devgenie/cac-check.mjs", ".devgenie/cac-hook.mjs"].includes(file) && !file.startsWith(".devgenie/kit/cac/")) refuse("Unexpected admission output path.");
+        if (name === "cac" && ![".devgenie/cac-check.mjs", ".devgenie/cac-hook.mjs", ".devgenie/cac-local-records.mjs"].includes(file) && !file.startsWith(".devgenie/kit/cac/")) refuse("Unexpected admission output path.");
       }
       if (name === "task") {
         booleans(r, ["block"]);
@@ -408,7 +422,7 @@ function projectPlan(p, data, nodes) {
         saveSettings(obj, "raise");
       }
     }
-    for (const file of r.raise.files) {
+    for (const file of r.raise.files.map((f) => ({ ...f, path: kitDestination("raise", f.path) }))) {
       if (!has(file.path)) continue;
       if (bytes(file.path)?.equals(Buffer.from(file.body.replace(/\r\n/g, "\n")))) remove(file.path);
       else notice("kept: " + file.path + " (differs from the DevGenie original)", file.path);
@@ -416,7 +430,7 @@ function projectPlan(p, data, nodes) {
     remove(".devgenie/kit-raise.json");
   }
   if (r["coarch"]) {
-    for (const file of r["coarch"].files) {
+    for (const file of r["coarch"].files.map((f) => ({ ...f, path: kitDestination("coarch", f.path) }))) {
       if (!has(file.path)) continue;
       if (text(file.path) === file.body) remove(file.path, "removes: " + file.path + " (identical to the DevGenie starter; kept if you changed it)");
       else notice("kept: " + file.path + " (differs from the DevGenie original)", file.path);
@@ -476,7 +490,7 @@ function runUndo(p, name, args) {
 }
 function cleanupRaise(p) {
   for (const file of p.records.raise.files) {
-    const destination = join(p.root, file.path);
+    const destination = join(p.root, kitDestination("raise", file.path));
     if (!info(destination)?.isFile()) continue;
     const body = readFileSync(destination).toString("base64");
     const expected = Buffer.from(file.body.replace(/\r\n/g, "\n")).toString("base64");

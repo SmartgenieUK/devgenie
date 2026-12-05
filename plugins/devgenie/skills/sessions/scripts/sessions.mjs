@@ -8,9 +8,24 @@ import { fileURLToPath } from "node:url";
 const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const here = dirname(fileURLToPath(import.meta.url));
 const path = (name) => join(project, name);
-const linked = (name) => name.split("/").some((_, i, parts) =>
-  lstatSync(path(parts.slice(0, i + 1).join("/")), { throwIfNoEntry: false })?.isSymbolicLink());
-const SETTINGS = ".claude/settings.json", RECORD = ".devgenie/sessions.install.json";
+const linked = (name) => name.split("/").some((_, i, parts) => {
+  try { return lstatSync(path(parts.slice(0, i + 1).join("/")), { throwIfNoEntry: false })?.isSymbolicLink(); }
+  catch (error) { if (error.code === "ENOTDIR") return false; throw error; } // a file where a folder belongs is the ownership probe's to report
+});
+const SETTINGS = ".claude/settings.json", RECORD = ".devgenie/sessions.install.json"; // RECORD is the old install record: read when no ownership entry exists, never written
+const OWNERSHIP_PRACTICE = "sessions";
+const warning = (cause) => [
+  `DevGenie could not write its ownership record (${cause}).`,
+  "/devgenie:uninstall will NOT be able to remove what this install adds unless that is fixed.",
+  "Ask the developer which of three things to do, and do nothing until they answer:",
+  "  1. Fix the cause, then run this command again.",
+  "  2. Carry on without fixing it: run this command again with --without-ownership-record. Uninstall will then leave what it installs.",
+  "  3. Quit: stop here.",
+].join("\n");
+async function loadLibrary() {
+  try { return await import(new URL("../../../scripts/local-records.mjs", import.meta.url).href); }
+  catch { return refuse("The DevGenie records library could not be loaded, so nothing was changed. Reinstall the DevGenie plugin."); }
+}
 const SWITCH = ".devgenie/sessions.off";
 // The two hook scripts import the shared records library from a copy beside them, so the library is the fourth recorded file.
 const FILES = ["statusline", "session-end", "step-log", "local-records"].map((name) => `.devgenie/sessions/${name}.mjs`);
@@ -44,10 +59,12 @@ function readSettings() {
   return settings;
 }
 
-function readRecord() {
-  if (!existsSync(path(RECORD))) return { files: {}, settings: [], hook_added: false, statusline_added: false, settings_created: false };
-  let record;
-  try { record = JSON.parse(readFileSync(path(RECORD), "utf8")); } catch { refuse("The sessions install record is not valid JSON, so nothing was changed."); }
+function readRecord(owned) {
+  let record = owned.practices[OWNERSHIP_PRACTICE]; // rule: ownership-first
+  if (record === undefined) {
+    if (!existsSync(path(RECORD))) return { files: {}, settings: [], hook_added: false, statusline_added: false, settings_created: false };
+    try { record = JSON.parse(readFileSync(path(RECORD), "utf8")); } catch { refuse("The sessions install record is not valid JSON, so nothing was changed."); }
+  }
   if (!plain(record) || !plain(record.files) || Object.keys(record.files).some((f) => !FILES.includes(f))) {
     refuse("The sessions install record has an unsafe shape, so nothing was changed.");
   }
@@ -73,10 +90,18 @@ function dropHandler(settings) {
     .filter((g, i) => g.hooks.length || !groups[i].hooks.length || Object.keys(g).length > 1);
 }
 
-async function install() {
+async function install(carryOn) {
   if (!existsSync(source(FILES[3]))) refuse("The DevGenie records library is missing from this plugin, so nothing was changed.");
-  const settings = readSettings(), record = readRecord();
+  const library = await loadLibrary();
+  const found = library.readOwnership(project); // an unreadable record is the probe's to report, below
+  const settings = readSettings(), record = readRecord(found.ok ? found : { practices: {} });
   const existed = existsSync(path(SETTINGS));
+  const written = [];
+  const probe = library.ownershipWritable(project); // rule: probe-before-write
+  if (probe) {
+    console.error(warning(probe.message));
+    if (!carryOn) { process.exitCode = 3; return; } // rule: write-failure-loud
+  }
   try {
     const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
     await recordProject(project);
@@ -88,6 +113,7 @@ async function install() {
       write(file, bytes);
       record.files[file] = sha(bytes);
       usable.add(file);
+      written.push(file);
       say(`added ${file}`);
     } else {
       const current = readFileSync(path(file));
@@ -98,6 +124,7 @@ async function install() {
         write(file, bytes);
         record.files[file] = sha(bytes);
         usable.add(file);
+        written.push(file);
         say(`updated ${file}`);
       } else say(`kept ${file} because it differs from the bundled script`);
     }
@@ -107,6 +134,7 @@ async function install() {
     settings.statusLine = STATUS;
     record.statusline_added = true;
     changed = true;
+    written.push(`the project status line in ${SETTINGS}`);
     say("added the project status line");
   } else if ("statusLine" in settings) say("kept the existing project status line");
   if (!entries(settings).some(isHandler) && usable.has(FILES[1])) {
@@ -116,6 +144,7 @@ async function install() {
     record.hook_added = true;
     record.settings = [{ event: "SessionEnd", handler: HANDLER }];
     changed = true;
+    written.push(`the session-end hook in ${SETTINGS}`);
     say("added the session-end hook");
   }
   if (changed) {
@@ -125,13 +154,28 @@ async function install() {
   say(entries(settings).some((h) => /record-tokens/.test(typeof h.command === "string" ? h.command : "") || ledgerArgs(h.args))
     ? "the token log from the task practice is already wired and is reused"
     : "no token log is wired, run /devgenie:task to add one; the session log works without it");
-  writeJson(RECORD, record);
+  if (probe) { // carried on without fixing: no record anywhere, and the developer is told what uninstall will leave
+    say("Installed without an ownership record. /devgenie:uninstall will not remove these:");
+    for (const item of written) say(`  ${item}`);
+  } else {
+    const saved = library.writeOwnership(project, OWNERSHIP_PRACTICE, record);
+    if (!saved.ok) { // the probe passed but the write failed (a race): say what this run left behind
+      console.error(warning(saved.message));
+      console.error("This run had already written:");
+      for (const item of written) console.error(`  ${item}`);
+      process.exitCode = 3;
+      return;
+    }
+  }
   say("start a new session for the hooks to take effect");
 }
 
-function undo() {
-  if (!existsSync(path(RECORD))) return say("There is no sessions installation to undo.");
-  const record = readRecord();
+async function undo() {
+  const library = await loadLibrary();
+  const owned = library.readOwnership(project);
+  if (!owned.ok) refuse(owned.message + ", so nothing was changed.");
+  if (owned.practices[OWNERSHIP_PRACTICE] === undefined && !existsSync(path(RECORD))) return say("There is no sessions installation to undo.");
+  const record = readRecord(owned);
   const settings = readSettings();
   if (existsSync(path(SETTINGS)) && (record.hook_added || record.statusline_added)) {
     if (record.hook_added) {
@@ -151,7 +195,9 @@ function undo() {
       say(`removed ${file}`);
     } else say(`kept ${file} because it changed after install`);
   }
-  unlinkSync(path(RECORD));
+  const dropped = library.removeOwnership(project, OWNERSHIP_PRACTICE);
+  if (!dropped.ok) refuse(dropped.message);
+  if (existsSync(path(RECORD))) unlinkSync(path(RECORD));
   say("The local records are kept.");
 }
 
@@ -197,11 +243,12 @@ async function report() {
 
 try {
   const [command, ...extra] = process.argv.slice(2);
-  if (extra.length || !["install", "undo", "off", "on", "report"].includes(command)) refuse("Use sessions.mjs with install, undo, off, on or report.");
+  const carryOn = command === "install" && extra.length === 1 && extra[0] === "--without-ownership-record";
+  if ((extra.length && !carryOn) || !["install", "undo", "off", "on", "report"].includes(command)) refuse("Use sessions.mjs with install (optionally --without-ownership-record), undo, off, on or report.");
   if (command !== "report" && (["install", "undo"].includes(command) ? [SETTINGS, RECORD, ...FILES] : [SWITCH]).some(linked))
     refuse("A project path is a link, so nothing was changed.");
-  if (command === "install") await install();
-  else if (command === "undo") undo();
+  if (command === "install") await install(carryOn);
+  else if (command === "undo") await undo();
   else if (command === "off") { write(SWITCH, ""); say("Session records are off for this project."); }
   else if (command === "on") { if (existsSync(path(SWITCH))) unlinkSync(path(SWITCH)); say("Session records are on for this project."); }
   else await report();

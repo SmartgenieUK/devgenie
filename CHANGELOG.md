@@ -1,5 +1,13 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.23
+
+- **Fixed: `/devgenie:test --undo` only ever removes files inside your project.** It checks every path in its install record first and refuses, changing nothing, when a path points outside the project or through a link. Installing the test practice makes the same check.
+- **Fixed: the test practice's commit guard checks every `git commit` Claude runs,** including forms it used to miss, such as `git -c name="value" commit`. A command it cannot read is checked too, instead of being let through.
+- **Fixed: `/devgenie:close` and the test gate no longer fail when their history file cannot be read.** They say so in one line and carry on; your command's own result is unchanged.
+- **Fixed: `/devgenie:coarch`, `/devgenie:raise`, `/devgenie:evidence` and `/devgenie:uninstall` put the kit's files where they belong in your project.**
+- **Changed: the test, task, cac and sessions practices record what they installed** in `.devgenie/ownership.json`, so undo and `/devgenie:uninstall` remove only what DevGenie added and keep your own edits. If the record cannot be written, the practice asks you what to do.
+
 ## 0.3.22
 
 - **Changed: `/devgenie:sessions` records each session and each step in the shared event log,** `.devgenie/events.jsonl`, through the same library as compact-or-clear. Existing `.devgenie/sessions.jsonl` and `.devgenie/step-ledger.jsonl` files are left as they are and still read, so the report counts each session once. Run `/devgenie:sessions` again in a project to pick up the new scripts.

@@ -52,9 +52,11 @@ function kitFiles(kitPath) {
   if (!kit || !Array.isArray(kit.files)) fail(`${kitPath} has no files list`);
   return kit.files.map((f) => {
     if (!f || typeof f.path !== "string" || typeof f.body !== "string") fail(`${kitPath} holds a file without a path and body`);
-    const rel = normalize(f.path);
+    const rest = f.path.slice(6);
+    if (!f.path.startsWith("files/") || !rest || isAbsolute(rest) || f.path.includes("\\") || rest.split("/").some((part) => !part || part === "." || part === ".." || /^[A-Za-z]:/.test(part))) fail(`refused path outside the project: ${f.path}`);
+    const rel = normalize(rest);
     if (isAbsolute(f.path) || f.path.includes("\\") || rel.split(/[\\/]/).includes("..") || !insideProject(rel)) fail(`refused path outside the project: ${f.path}`);
-    return { to: rel, shown: f.path, body: f.body };
+    return { to: rel, shown: rest, body: f.body };
   });
 }
 
@@ -73,12 +75,35 @@ async function install(kitPath) {
 
 function remove(kitPath) {
   for (const { to, shown, body } of kitFiles(kitPath)) {
+    if (to !== join(BRIEFS_DIR, "TEMPLATE.md") && to !== join(BRIEFS_DIR, "INDEX.md")) { console.log(`kept ${shown} (not a coarch starter)`); continue; } // rule: coarch-starters-only
     if (!existsSync(to)) continue;
     if (readFileSync(to, "utf8") === body) { unlinkSync(to); console.log(`removed ${shown}`); }
     else console.log(`kept ${shown} (it has been edited)`);
     const dir = dirname(to);
     if (dir !== "." && existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
   }
+}
+
+/** Whether staging holds a byte prefix this set invocation could have written. */
+function ownStagePrefix(file, bytes, next, report, name, status) {
+  if (file !== REPORT) {
+    const want = Buffer.from(next);
+    return bytes.length <= want.length && want.subarray(0, bytes.length).equals(bytes);
+  }
+  const base = Buffer.from(report);
+  if (bytes.length <= base.length) return base.subarray(0, bytes.length).equals(bytes);
+  if (!bytes.subarray(0, base.length).equals(base)) return false;
+  const tail = bytes.subarray(base.length);
+  const timestampStart = Buffer.byteLength('{"ts":"'), timestampEnd = timestampStart + 24;
+  const template = Buffer.from(`{"ts":"${" ".repeat(24)}","brief":${JSON.stringify(name)},"status":${JSON.stringify(status)}}\n`);
+  const timestampBytes = Buffer.from("0123456789-:.TZ");
+  if (tail.length > template.length) return false;
+  for (let i = 0; i < tail.length; i++) {
+    if (i >= timestampStart && i < timestampEnd) {
+      if (!timestampBytes.includes(tail[i])) return false;
+    } else if (tail[i] !== template[i]) return false;
+  }
+  return true;
 }
 
 function set(brief, status) {
@@ -101,28 +126,42 @@ function set(brief, status) {
   const line = new RegExp(`^- ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\| [^|\\r\\n]*\\|`, "m");
   if (!line.test(index)) fail(`${name} is not listed in docs/briefs/INDEX.md: add its line first`);
   // One brief is issued at a time: finish the open loop before starting the next.
-  const other = [...index.matchAll(/^- (\S+) \| issued \|/gm)].map((m) => m[1]).find((n) => n !== name);
+  const other = [...index.matchAll(/^- (\S+) *\| *issued *\|/gm)].map((m) => m[1]).find((n) => n !== name); // rule: issued-column
   if (status === "issued" && other) fail(`${other} is already issued: it must be returned, accepted or rejected before ${name} is issued`);
-  // Setting the status a brief already has changes nothing and adds no report line.
-  if (current[1].trim() === status && index.match(line)[0] === `- ${name} | ${status} |`) {
+  const report = existsSync(REPORT) ? readFileSync(REPORT, "utf8") : "";
+  let newest;
+  for (const line of report.split("\n")) {
+    try { const row = JSON.parse(line); if (row?.brief === name) newest = row; } catch { /* ignore incomplete report lines */ }
+  }
+  // A repeated status changes nothing only after its report row was also written.
+  if (current[1].trim() === status && index.match(line)[0] === `- ${name} | ${status} |` && newest?.status === status) {
     console.log(`${name} is already ${status}; nothing changed`);
     return;
   }
 
-  // Validate every staging path before writing anything; pre-existing entries belong to someone else.
-  for (const file of files) {
-    const stage = `${file}.tmp`;
-    if (!insideProject(stage)) fail(`refused path outside the project: ${stage}`);
-    if (present(stage)) fail(`refused existing staging path: ${stage}`);
-  }
-  mkdirSync(dirname(REPORT), { recursive: true });
-  const report = existsSync(REPORT) ? readFileSync(REPORT, "utf8") : "";
   // Replacements go through functions so a "$" in a name is literal; [^\r\n] keeps a CRLF file's line endings.
+  const base = report && !report.endsWith("\n") ? report + "\n" : report; // rule: report-separator
   const changes = [
     [briefFile, text, text.replace(statusLine, () => `Status: ${status}`)],
     [indexFile, index, index.replace(line, () => `- ${name} | ${status} |`)],
-    [REPORT, report, `${report}${JSON.stringify({ ts: new Date().toISOString(), brief: name, status })}\n`],
+    [REPORT, report, `${base}${JSON.stringify({ ts: new Date().toISOString(), brief: name, status })}\n`],
   ];
+  // Validate every staging path before removing only our byte prefixes from an interrupted retry.
+  const leftovers = [];
+  for (const [file, , next] of changes) {
+    const stage = `${file}.tmp`;
+    if (!insideProject(stage)) fail(`refused path outside the project: ${stage}`);
+    if (!present(stage)) continue;
+    let own = false;
+    if (lstatSync(stage).isFile()) {
+      const bytes = readFileSync(stage);
+      own = ownStagePrefix(file, bytes, next, base, name, status); // rule: own-stage-prefix
+    }
+    if (!own) fail(`refused existing staging path: ${stage}`);
+    leftovers.push(stage);
+  }
+  for (const stage of leftovers) unlinkSync(stage);
+  mkdirSync(dirname(REPORT), { recursive: true });
   // All or none. Stage: exclusively create each "<file>.tmp"; a failure there changes no real file. Then swap
   // each staged file in with a rename, which never leaves a half-written file; if a swap fails, the files already
   // swapped get their old text back. The report is rewritten whole, never appended, so no partial line can appear.

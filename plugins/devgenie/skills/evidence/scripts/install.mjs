@@ -111,6 +111,10 @@ try {
     try { kit = JSON.parse(fs.readFileSync(kitPath, "utf8")); } catch { fail(`the kit at ${KIT_REL} cannot be read as JSON.`); }
     if (!isObject(kit) || typeof kit.instructions !== "string" || !Array.isArray(kit.files) || kit.files.length === 0) fail("the kit is not { instructions, files: [{ path, body }] }.");
     for (const f of kit.files) {
+      if (!isObject(f) || !safeRel(f.path) || !f.path.startsWith("files/") || !safeRel(f.path.slice(6)) || typeof f.body !== "string") fail("a kit file is not { path, body } with a relative path inside the project.");
+    }
+    kit.files = kit.files.map((f) => ({ ...f, path: f.path.slice(6) }));
+    for (const f of kit.files) {
       if (!isObject(f) || !safeRel(f.path) || typeof f.body !== "string") fail("a kit file is not { path, body } with a relative path inside the project.");
       if ([REPORT_MODULE_REL, MANIFEST_REL, SETTINGS_REL, KIT_REL].some((r) => r.toLowerCase() === f.path.toLowerCase())) fail(`the kit may not write ${f.path}.`);
     }

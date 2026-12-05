@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Project-local setup for /devgenie:cac. Run from the project root.
 // The checker comes only from the handed kit; this installer contains no admission policy.
-// Usage: node install.mjs --kit <dir> [--no-hook] | --undo | --check-paths <path>...
+// Usage: node install.mjs --kit <dir> [--no-hook] [--without-ownership-record] | --undo | --check-paths <path>...
+// What it installed is recorded in the project's one ownership record (.devgenie/ownership.json) through the shared library; an older .devgenie/cac.install.json is still read.
+// Besides the handed kit it installs the plugin's shared records library as .devgenie/cac-local-records.mjs, the checker's history writer.
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
@@ -16,7 +18,17 @@ const CONFIG = join(dg, "cac.json");
 const KIT = join(dg, "kit", "cac");
 const INCOMING = join(dg, "kit-incoming", "cac");
 const HANDLER = { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/cac-hook.mjs"], timeout: 10 };
-const USAGE = "usage: node install.mjs --kit <dir> [--no-hook] | --undo | --check-paths <path>...";
+const USAGE = "usage: node install.mjs --kit <dir> [--no-hook] [--without-ownership-record] | --undo | --check-paths <path>...";
+const OWNERSHIP_PRACTICE = "cac";
+const warning = (cause) => [
+  `DevGenie could not write its ownership record (${cause}).`,
+  "/devgenie:uninstall will NOT be able to remove what this install adds unless that is fixed.",
+  "Ask the developer which of three things to do, and do nothing until they answer:",
+  "  1. Fix the cause, then run this command again.",
+  "  2. Carry on without fixing it: run this command again with --without-ownership-record. Uninstall will then leave what it installs.",
+  "  3. Quit: stop here.",
+].join("\n");
+const loadLibrary = () => import(new URL("../../../scripts/local-records.mjs", import.meta.url).href); // a file that is missing is refused plainly just before this is called
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const rel = (path) => relative(project, path).split(sep).join("/");
@@ -152,21 +164,23 @@ function dropHandler(obj) {
 }
 
 const ownedFilePath = (path) => pathOk(path) && (
-  path === ".devgenie/cac-check.mjs" || path === ".devgenie/cac-hook.mjs" || path.startsWith(".devgenie/kit/cac/")
+  path === ".devgenie/cac-check.mjs" || path === ".devgenie/cac-hook.mjs" || path === ".devgenie/cac-local-records.mjs" || path.startsWith(".devgenie/kit/cac/")
 );
 const ownedDirectoryPath = (path) => pathOk(path) && (
   [".devgenie", ".devgenie/kit", ".devgenie/kit/cac", ".claude"].includes(path) || path.startsWith(".devgenie/kit/cac/")
 );
 
-function loadRecord() {
+function loadRecord(practices) {
   const base = {
     config_created: false, config_sha: null, settings_created: false, hook_added: false,
     settings_original: null, settings_sha: null, files: {}, directories: [],
   };
   guardProjectPath(RECORD);
-  if (!existsSync(RECORD)) return { ...base, exists: false };
-  let record;
-  try { record = JSON.parse(readFileSync(RECORD, "utf8")); } catch { die("The ownership manifest is not valid JSON; nothing was changed."); }
+  let record = practices[OWNERSHIP_PRACTICE]; // rule: ownership-first
+  if (record === undefined) {
+    if (!existsSync(RECORD)) return { ...base, exists: false };
+    try { record = JSON.parse(readFileSync(RECORD, "utf8")); } catch { die("The ownership manifest is not valid JSON; nothing was changed."); }
+  }
   const bad = () => die("The ownership manifest has an unsafe or unexpected shape; nothing was changed.");
   if (!plain(record)) bad();
   for (const key of ["config_created", "settings_created", "hook_added"]) if (typeof record[key] !== "boolean") bad();
@@ -250,17 +264,26 @@ async function main() {
     }
     return;
   }
-  const opts = { noHook: false, undo: false, kit: null };
+  const opts = { noHook: false, undo: false, kit: null, carryOn: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--kit" && opts.kit === null && i + 1 < argv.length && argv[i + 1] !== "" && !argv[i + 1].startsWith("--")) opts.kit = argv[++i];
     else if (arg === "--no-hook" && !opts.noHook) opts.noHook = true;
     else if (arg === "--undo" && !opts.undo) opts.undo = true;
+    else if (arg === "--without-ownership-record" && !opts.carryOn) opts.carryOn = true;
     else die(USAGE);
   }
   if (opts.undo ? argv.length !== 1 : opts.kit === null) die(USAGE);
+  const carryOn = opts.carryOn;
 
-  const record = loadRecord();
+  // The installer copies the shared records library beside the checker and reads the ownership record through it, so a plugin without it is refused before anything is read or written.
+  const libraryPath = join(here, "../../../scripts/local-records.mjs");
+  let library;
+  try { library = readFileSync(libraryPath); } catch { die("The DevGenie plugin is missing its records library (scripts/local-records.mjs); reinstall the plugin. Nothing was changed."); } // rule: library-guard
+  const records = await loadLibrary();
+  const found = records.readOwnership(project); // on an install an unreadable record is the probe's to report, below
+  if (opts.undo && !found.ok) die(found.message + ", so nothing was changed.");
+  const record = loadRecord(found.ok ? found.practices : {});
   if (opts.undo && !record.exists) { say("Ownership manifest absent; nothing to remove."); return; }
   guardProjectPath(CONFIG);
   const settings = loadSettings();
@@ -282,9 +305,11 @@ async function main() {
     // All inputs and removal targets have been checked before the first change.
     applySettings(settingsChange);
     for (const path of removals) { rmSync(path); say("removed " + rel(path)); }
-    rmSync(RECORD);
+    const dropped = records.removeOwnership(project, OWNERSHIP_PRACTICE);
+    if (!dropped.ok) die(dropped.message);
+    if (existsSync(RECORD)) rmSync(RECORD);
     pruneOwned(record.directories);
-    say("Undone. The journal (.devgenie/admissions.jsonl) and developer edits are kept.");
+    say("Undone. The history (.devgenie/events.jsonl, and any older .devgenie/admissions.jsonl) and developer edits are kept.");
     return;
   }
 
@@ -294,6 +319,7 @@ async function main() {
   const checker = staged.find((file) => file.path === "files/cac-check.mjs");
   if (!checker) die("The handed kit has no files/cac-check.mjs; nothing was changed.");
   const hookBytes = readFileSync(join(here, "cac-hook.mjs"));
+  // The checker records refusals through the shared library, copied beside it under this practice's own name (the test practice owns .devgenie/local-records.mjs).
   const decisions = [];
 
   /** Only absent or owned, unedited outputs may be written. Identical foreign files stay foreign. */
@@ -314,6 +340,7 @@ async function main() {
   }
   decide(join(dg, "cac-check.mjs"), checker.bytes, "checker");
   decide(join(dg, "cac-hook.mjs"), hookBytes, "hook");
+  decide(join(dg, "cac-local-records.mjs"), library, "library");
   for (const file of staged) decide(join(KIT, ...file.path.split("/")), file.bytes, "kit");
 
   // A staged path cannot be both an output file and another output's parent directory.
@@ -360,7 +387,11 @@ async function main() {
   }
 
   if (settingsChange?.action === "write") validateAtomic(settingsPath);
-  validateAtomic(RECORD);
+  const probe = records.ownershipWritable(project); // rule: probe-before-write
+  if (probe) {
+    console.error(warning(probe.message));
+    if (!carryOn) { process.exitCode = 3; return; } // rule: write-failure-loud
+  }
   // Only this exact validated incoming cac tree may be cleaned after a successful install.
   const cleanIncoming = kitDir === INCOMING;
   if (cleanIncoming) guardProjectPath(INCOMING, true);
@@ -386,25 +417,41 @@ async function main() {
     const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
     await recordProject(project);
   } catch {}
+  const written = [];
   for (const decision of decisions) {
     if (decision.action === "created" || decision.action === "updated") {
       mkdirSync(dirname(decision.absolute), { recursive: true });
       writeDestination(decision.absolute, decision.bytes);
       next.files[decision.path] = sha(decision.bytes);
+      written.push(decision.path);
     }
     say(decision.action + " " + decision.path);
   }
   if (configBytes !== null) {
     mkdirSync(dg, { recursive: true });
     writeDestination(CONFIG, configBytes);
+    written.push(rel(CONFIG));
     say("created " + rel(CONFIG));
   } else say("unchanged " + rel(CONFIG));
   applySettings(settingsChange);
+  if (settingsChange) written.push("the hook change in " + rel(settingsPath));
   if (!wantHook && next.directories.includes(".claude") && existsSync(dirname(settingsPath)) && readdirSync(dirname(settingsPath)).length === 0) {
     rmdirSync(dirname(settingsPath));
     next.directories = next.directories.filter((path) => path !== ".claude");
   }
-  writeAtomic(RECORD, formatted(next));
+  if (probe) { // carried on without fixing: no record anywhere, and the developer is told what uninstall will leave
+    say("Installed without an ownership record. /devgenie:uninstall will not remove these:");
+    for (const item of written) say("  " + item);
+  } else {
+    const saved = records.writeOwnership(project, OWNERSHIP_PRACTICE, next);
+    if (!saved.ok) { // the probe passed but the write failed (a race): say what this run left behind
+      console.error(warning(saved.message));
+      console.error("This run had already written:");
+      for (const item of written) console.error("  " + item);
+      process.exitCode = 3;
+      return;
+    }
+  }
   if (cleanIncoming) rmSync(INCOMING, { recursive: true });
 
   say('Run the check with: node .devgenie/cac-check.mjs --message "<text>"');

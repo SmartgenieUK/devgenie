@@ -52,7 +52,10 @@ const refusePath = (p) => {
 async function install(file) {
   let kit;
   try { kit = JSON.parse(readFileSync(file, "utf8")); } catch (e) { console.error(`cannot read ${file} as JSON: ${e.message}`); return 2; }
-  const files = Array.isArray(kit?.files) ? kit.files : [];
+  const served = Array.isArray(kit?.files) ? kit.files : [];
+  const invalid = served.findIndex((f) => typeof f?.path !== "string" || !f.path.startsWith("files/") || f.path.includes("\\") || f.path.slice(6).split("/").some((part) => !part || part === "." || part === ".." || /^[A-Za-z]:/.test(part)));
+  if (invalid >= 0) { console.error(`refused: the path ${JSON.stringify(served[invalid]?.path)} is not a safe files/ path; nothing was written`); return 1; }
+  const files = served.map((f) => ({ ...f, path: `${KIT_ROOT}raise/${f.path.slice(6)}` }));
   if (files.length === 0) { console.error("the kit holds no files; nothing was written"); return 1; }
   const bad = files.find((f) => !safeKitPath(f?.path) || typeof f?.body !== "string");
   if (bad) { console.error(`refused: the path ${JSON.stringify(bad?.path)} is not a file under ${KIT_ROOT}; nothing was written`); return 1; }
