@@ -30,9 +30,9 @@ task=$(grep -ioE 'ACTIVE TASK( POINTER)?:[[:space:]]*[^[:space:]]+' "$proj/CLAUD
         | grep -oE '[^[:space:]]+$' | head -n1 || true)
 task="${task:-none}"
 
-# user_email is a PROXY and is named as one: plugin option, then the ~/.devgenie identity sink, then
+# user_email is a PROXY and is named as one: optional ~/.devgenie/config.json override, then
 # the git committer identity, then the OS user. Never invented, and `git config --global` is never written.
-user_email="${CLAUDE_PLUGIN_OPTION_USER_EMAIL:-}"
+user_email=""
 if [ -z "$user_email" ]; then
   user_email=$(jq -r '.user_email // empty' "$HOME/.devgenie/config.json" 2>/dev/null || true)
 fi

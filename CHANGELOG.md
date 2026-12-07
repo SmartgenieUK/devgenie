@@ -1,5 +1,11 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.25
+
+- **New: `/devgenie:account` shows your DevGenie account.** It prints the email you are signed in with, your organisation and your plan, and for a paid plan when it renews or ends, with links to manage it. The details come from the DevGenie server, not from anything stored on your machine.
+- **Changed: the plugin no longer asks for email, organisation and stack at install.** Your sign-in already tells DevGenie who you are; your email, and the optional company name and LinkedIn URL, stay on your account page at the portal. Token-usage records on your machine label you from `~/.devgenie/config.json` if you set `user_email` there, otherwise from your git email, otherwise from your computer's user name.
+- **Changed: undoing `/devgenie:raise` says what to do,** including switching its guard off first; your `docs/records/` folder is kept.
+
 ## 0.3.24
 
 - **Changed: you sign in to DevGenie from inside Claude Code.** Run `/devgenie:setup`, then `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate**; your browser opens and you sign in with Google or your email. Claude Code keeps and refreshes the sign-in, so there is no second terminal, no code to paste and no restart. Any email works; the company name and LinkedIn URL on your account page are optional.
