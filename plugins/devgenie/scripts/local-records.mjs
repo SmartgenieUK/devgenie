@@ -271,15 +271,22 @@ export function readEvents(projectDir) {
     const dir = path.join(projectDir, ".devgenie");
     const st = lstatOrNull(dir);
     const dirReason = st ? unsafe(st, true) : null;
+    function readSource(name, parseLine) {
+      try {
+        return scan(dir, dirReason, name, parseLine);
+      } catch (error) {
+        return { health: { state: "unreadable", reason: `${path.join(dir, name)} could not be read: ${error.message}.`, malformed: 0, unsupported: 0, incompleteTail: false }, out: [] };
+      }
+    }
     const rows = [];
     const health = {};
     const legacyRows = [];
     for (const entry of LEGACY) {
-      const r = scan(dir, dirReason, entry.file, legacyParser(entry));
+      const r = readSource(entry.file, legacyParser(entry)); // rule: legacy-source-read
       health[entry.file] = r.health;
       legacyRows.push(...r.out);
     }
-    const stream = scan(dir, dirReason, "events.jsonl", parseEvent);
+    const stream = readSource("events.jsonl", parseEvent); // rule: stream-source-read
     health["events.jsonl"] = stream.health;
     rows.push(...legacyRows); // rule: legacy-once
     rows.push(...stream.out);

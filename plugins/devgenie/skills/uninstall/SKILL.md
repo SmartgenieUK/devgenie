@@ -15,7 +15,7 @@ arguments. Quote each folder as a separate argument; never treat it as a command
 Run `node "${CLAUDE_SKILL_DIR}/scripts/uninstall.mjs" plan` with those arguments.
 Show the complete plan output verbatim, including every removal and retained file.
 For `--all`, show the sign-out advice first: the user must sign out in a terminal
-of their own before confirming removal, while the plugin still holds that command.
+of their own, with the Claude Code command the plan prints, before confirming removal.
 The script does not sign out for them. Never read, print or touch their sign-in token.
 
 Explain the restoration limits shown by the plan. Edited starter files are kept

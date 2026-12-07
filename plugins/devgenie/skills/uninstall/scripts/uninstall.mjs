@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { CREATED_PATHS, info, protectedPath, readProjects } from "./projects.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const SETTINGS = ".claude/settings.json";
 const STAGED = [
   ".devgenie/kit/task/claude-block.md",
@@ -625,8 +624,7 @@ function main() {
   if (!parsed) { say("refused: Use plan or apply, optionally --all and repeated --also <folder>; --also needs --all."); return 2; }
   const { verb, opts } = parsed;
   if (opts.all) {
-    const command = 'node "' + resolve(here, "../../..", "scripts/signin.mjs") + '" --sign-out';
-    say("Sign out in a terminal of your own with " + command + " before confirming removal; the plugin contains that command. /mcp shows the connection.");
+    say("Sign out in a terminal of your own with claude mcp logout plugin:devgenie:devgenie-core before confirming removal, while the plugin is still installed. /mcp shows the connection. Plugin releases 0.3.9 to 0.3.23 also kept a saved sign-in in ~/.devgenie/auth/; you may delete that folder yourself.");
   }
   say("Saved records have limits: overwritten original bytes cannot be restored; a pre-existing identical starter is removed under the disclosed comparison rule.");
   say("Listed-name staged kit files go even if edited; unknown names stay. Task-block edits inside its markers go too, and neighbouring whitespace may change.");

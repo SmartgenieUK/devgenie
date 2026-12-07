@@ -13,7 +13,7 @@
    /plugin install devgenie@smartgenie
    ```
 
-3. Run `/devgenie:setup` in Claude Code. It checks your machine and gives you a sign-in command. Run that command in a terminal of your own (a second terminal or SSH session, not through Claude and not with a `!` prefix), open the link it prints on any device, and sign in with the account from step 1. Then restart Claude Code and run `/devgenie:setup` again; it confirms you are signed in.
+3. Run `/devgenie:setup` in Claude Code. It checks your machine. Then run `/mcp`, choose `plugin:devgenie:devgenie-core`, select **Authenticate** and sign in with the account from step 1 in the browser that opens. Claude Code keeps and refreshes the sign-in for you. Over SSH, run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal instead (Claude Code 2.1.186 or later), open the link it prints on any device, and paste back the address the browser ends on.
 4. Run `/devgenie:new` to start a project.
 
 Requires **Claude Code ≥ v2.1.154** and network access — DevGenie runs against the hosted `devgenie-core` backend.
@@ -92,7 +92,7 @@ devgenie/
 ├─ .claude-plugin/marketplace.json     # lists the devgenie plugin (marketplace id: smartgenie)
 └─ plugins/devgenie/
    ├─ .claude-plugin/plugin.json        # plugin manifest
-   ├─ .mcp.json                         # the hosted backend, with your saved sign-in
+   ├─ .mcp.json                         # the hosted backend and its sign-in
    ├─ skills/                           # thin /devgenie:* commands that fetch the served prompts
    ├─ scripts/guard.sh                  # gate checks on your own project files
    └─ templates/                        # bare schemas and project-metrics hooks

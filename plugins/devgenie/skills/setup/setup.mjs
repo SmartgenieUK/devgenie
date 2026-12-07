@@ -2,10 +2,9 @@
 // client/skills/setup/setup.mjs — the /devgenie:setup preflight helper (CR-170).
 //
 // Pure environment mechanics; holds NO methodology and NO credential. It never reads, stores, or transmits
-// a sign-in token and never makes a server call. It reports whether a DevGenie sign-in is saved (account and
-// expiry only, from ../../scripts/signin-lib.mjs) and gives the sign-in command the user runs in a terminal of
-// their own (CR-227 slice 4). The connectivity probe is the SKILL.md's job (only the Claude Code host holds
-// the MCP connection).
+// a sign-in token and never makes a server call. Claude Code signs the user in to DevGenie itself (CR-243 slice 2):
+// this helper only says how, with /mcp -> Authenticate. The connectivity probe is the SKILL.md's job (only the
+// Claude Code host holds the MCP connection).
 //
 // Two halves:
 //   • decide(probe)  — a PURE function over already-gathered probe results. This is what the gate drives.
@@ -15,10 +14,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, delimiter } from "node:path";
-import { readStatus, SIGNIN_COMMAND } from "../../scripts/signin-lib.mjs";
 
 export const MIN_CLAUDE_VERSION = "2.1.154"; // the lowest Claude Code version DevGenie supports
 export const DEPS = ["jq", "openssl", "base64"];
+export const SERVER_NAME = "plugin:devgenie:devgenie-core"; // the name Claude Code gives the plugin's server
+export const SIGNIN_LINE = `To sign in: in Claude Code run /mcp, choose ${SERVER_NAME}, then Authenticate (or accept the first-use prompt).`;
 
 // Compare dotted numeric versions. Returns <0, 0, >0 like a comparator. Non-numeric tails are ignored.
 export function cmpVersion(a, b) {
@@ -98,9 +98,6 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   const deps = Object.fromEntries(DEPS.map((d) => [d, probeDep(d)]));
   const verdict = decide({ claudeVersion: probeClaudeVersion(), deps });
   console.log(verdict.message);
-  const s = readStatus();
-  if (s.signedIn) console.log(`Sign-in: signed in as ${s.account}; the access token is valid until ${new Date(s.expiresAt).toISOString()}.`);
-  else console.log(s.problem ? `Sign-in: not signed in (${s.problem})` : "Sign-in: not signed in.");
-  console.log(`To sign in, run this in a terminal of your own (not through Claude): ${SIGNIN_COMMAND}`);
+  console.log(SIGNIN_LINE);
   process.exit(verdict.ok ? 0 : 1);
 }

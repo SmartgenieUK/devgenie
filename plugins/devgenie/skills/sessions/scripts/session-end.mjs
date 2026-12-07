@@ -6,7 +6,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 try {
-  const input = JSON.parse(readFileSync(0, "utf8"));
+  const text = readFileSync(0, "utf8");
+  let input;
+  try { input = JSON.parse(text); } catch { process.exit(0); }
   const project = process.env.CLAUDE_PROJECT_DIR || input?.cwd || process.cwd();
   if (process.env.DEVGENIE_SESSIONS !== "off" && !existsSync(join(project, ".devgenie/sessions.off")) &&
       typeof input?.session_id === "string" && input.session_id && typeof input.transcript_path === "string") {
@@ -26,8 +28,16 @@ try {
         console.error("Session was not recorded: the DevGenie records library beside this script could not be loaded. Run /devgenie:sessions again to refresh it.");
         process.exit(0);
       }
+      if (typeof appendEvent !== "function") { // rule: session-append-export
+        console.error("Session was not recorded: the DevGenie records library beside this script has no appendEvent. Run /devgenie:sessions again to refresh it.");
+        process.exit(0);
+      }
       const result = appendEvent(project, { component: "sessions", kind: "session", data: { session: input.session_id, start, end, duration_s: duration } });
       if (!result.ok) console.error("Session was not recorded: " + result.message);
     }
   }
-} catch { /* SessionEnd is fail-open for malformed input and local I/O errors. */ }
+} catch (error) {
+  const message = String(error?.message ?? error).replace(/[\r\n]+/g, " ");
+  console.error(`Session was not recorded: ${message}`); // rule: session-record-failure
+  process.exit(0);
+}
