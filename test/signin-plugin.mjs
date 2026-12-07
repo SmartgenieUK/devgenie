@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(REPO, p), "utf8").split("\r").join("");
-const VERSION = "0.3.24";
+const VERSION = "0.3.25";
 const SERVER = "https://devgenie.smartgenie.co.uk/mcp";
 const OAUTH = {
   clientId: "267d7aab-6fcc-437c-9632-e24c055f713f",
@@ -44,7 +44,7 @@ check("no headersHelper, no static headers, no client secret",
 for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs"]) {
   check(`plugins/devgenie/${p} is gone`, !existsSync(join(REPO, "plugins/devgenie", p)));
 }
-for (const p of ["skills/setup/SKILL.md", "skills/setup/setup.mjs", "scripts/session-logo.mjs"]) {
+for (const p of ["skills/setup/SKILL.md", "skills/setup/setup.mjs", "scripts/session-logo.mjs", "skills/account/SKILL.md"]) {
   check(`ships plugins/devgenie/${p}`, existsSync(join(REPO, "plugins/devgenie", p)));
 }
 
@@ -58,6 +58,7 @@ check("the session logo imports no removed script", !/signin-lib|signin\.mjs|hea
 
 const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
 const market = JSON.parse(read(".claude-plugin/marketplace.json"));
+check("plugin.json declares no install options (no userConfig)", !("userConfig" in plugin), Object.keys(plugin.userConfig || {}).join(","));
 check(`plugin.json is ${VERSION}`, plugin.version === VERSION, plugin.version);
 check(`marketplace.json is ${VERSION}`, market.plugins?.some((p) => p.version === VERSION));
 

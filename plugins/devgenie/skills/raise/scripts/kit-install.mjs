@@ -70,7 +70,7 @@ async function install(file) {
     writeFileSync(f.path, f.body.replace(/\r\n/g, "\n"));
     console.log(`wrote ${f.path}`);
   }
-  console.log(`to undo: delete ${KIT_ROOT}`);
+  console.log("to undo: run guard-off first if the guard is on, then delete .devgenie/kit/raise/; docs/records/ is kept.");
   return 0;
 }
 
