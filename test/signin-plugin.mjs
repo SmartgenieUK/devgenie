@@ -1,20 +1,24 @@
-// test/signin-plugin.mjs — CR-227 slice 4 (0.3.9): sign in from any device.
+// test/signin-plugin.mjs — CR-243 slice 2 (0.3.24): sign in through Claude Code's own /mcp Authenticate.
 //
-// Pins the server entry (a headersHelper that runs the shipped helper, no oauth block, no static headers), the
-// shipped sign-in scripts and setup files, the release version, and that setup's text never says paste and never
-// names the helper. Runs the helper against a wrong server address with an empty temp home: it must print
-// nothing on stdout and exit 1. No network, no node_modules, no real sign-in.
+// Pins the server entry (an oauth block with exactly the four values of the pre-registered public client, no
+// headersHelper, no static headers, no client secret), the absence of the removed sign-in scripts, the setup text
+// (/mcp, Authenticate, no own-terminal sign-in command), the session logo, and the release version.
+// No network, no node_modules, no real sign-in.
 //   node test/signin-plugin.mjs
-import { readFileSync, existsSync, mkdtempSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(REPO, p), "utf8").split("\r").join("");
-const VERSION = "0.3.23";
+const VERSION = "0.3.24";
 const SERVER = "https://devgenie.smartgenie.co.uk/mcp";
+const OAUTH = {
+  clientId: "267d7aab-6fcc-437c-9632-e24c055f713f",
+  callbackPort: 33418,
+  authServerMetadataUrl: "https://devgeniecustomers.ciamlogin.com/2df6b9a3-243d-43ba-8a63-16e92f909056/v2.0/.well-known/openid-configuration",
+  scopes: "https://devgenie.smartgenie.co.uk/mcp/mcp.access offline_access",
+};
 
 let failures = 0;
 function check(name, cond, detail = "") {
@@ -30,30 +34,32 @@ const servers = Object.keys(mcp.mcpServers || {});
 const entry = mcp.mcpServers?.["devgenie-core"] || {};
 check("one server, devgenie-core", servers.length === 1 && servers[0] === "devgenie-core");
 check("http to the DevGenie server", entry.type === "http" && entry.url === SERVER);
-check("no oauth block and no static headers", !("oauth" in entry) && !("headers" in entry));
-check("the headersHelper runs the shipped helper from the plugin root",
-  entry.headersHelper === 'node "${CLAUDE_PLUGIN_ROOT}/scripts/headers-helper.mjs"', entry.headersHelper);
+check("the entry has only type, url and oauth", JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(["oauth", "type", "url"]),
+  Object.keys(entry).join(","));
+check("the oauth block is exactly the public client's four values",
+  JSON.stringify(entry.oauth) === JSON.stringify(OAUTH), JSON.stringify(entry.oauth));
+check("no headersHelper, no static headers, no client secret",
+  !("headersHelper" in entry) && !("headers" in entry) && !/secret/i.test(JSON.stringify(mcp)));
 
-for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs", "skills/setup/SKILL.md", "skills/setup/setup.mjs"]) {
+for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs"]) {
+  check(`plugins/devgenie/${p} is gone`, !existsSync(join(REPO, "plugins/devgenie", p)));
+}
+for (const p of ["skills/setup/SKILL.md", "skills/setup/setup.mjs", "scripts/session-logo.mjs"]) {
   check(`ships plugins/devgenie/${p}`, existsSync(join(REPO, "plugins/devgenie", p)));
 }
 
 const skill = read("plugins/devgenie/skills/setup/SKILL.md");
-check("setup's text never says paste and never names the helper", !/paste|helper|headersHelper|headers-helper/i.test(skill));
-check("setup sends sign-in to a terminal of the user's own", /terminal of your own/i.test(skill) && /not through Claude/i.test(skill));
+check("setup sends sign-in to /mcp Authenticate", /`\/mcp`/.test(skill) && /Authenticate/.test(skill) && skill.includes("plugin:devgenie:devgenie-core"));
+check("setup no longer sends sign-in to a terminal of the user's own or names the helper",
+  !/terminal of your own|signin\.mjs|headers-helper|headersHelper/i.test(skill));
+const helper = read("plugins/devgenie/skills/setup/setup.mjs");
+check("the setup helper names /mcp and imports no removed script", /\/mcp/.test(helper) && !/signin-lib|signin\.mjs|headers-helper/.test(helper));
+check("the session logo imports no removed script", !/signin-lib|signin\.mjs|headers-helper/.test(read("plugins/devgenie/scripts/session-logo.mjs")));
 
 const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
 const market = JSON.parse(read(".claude-plugin/marketplace.json"));
 check(`plugin.json is ${VERSION}`, plugin.version === VERSION, plugin.version);
 check(`marketplace.json is ${VERSION}`, market.plugins?.some((p) => p.version === VERSION));
-
-const home = mkdtempSync(join(tmpdir(), "signin-plugin-"));
-const r = spawnSync(process.execPath, [join(REPO, "plugins/devgenie/scripts/headers-helper.mjs")], {
-  encoding: "utf8", timeout: 30000,
-  env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CODE_MCP_SERVER_URL: "https://example.invalid/mcp" },
-});
-check("the helper refuses another server address: exit 1, nothing on stdout, the sign-in sentence on stderr",
-  r.status === 1 && r.stdout === "" && /DevGenie sign-in needed/.test(r.stderr), `status=${r.status}`);
 
 console.log(`\nSIGNIN-PLUGIN: ${failures ? `FAIL (${failures} failed)` : "OK"}`);
 process.exit(failures ? 1 : 0);

@@ -1,5 +1,15 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.24
+
+- **Changed: you sign in to DevGenie from inside Claude Code.** Run `/devgenie:setup`, then `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate**; your browser opens and you sign in with Google or your email. Claude Code keeps and refreshes the sign-in, so there is no second terminal, no code to paste and no restart. Any email works; the company name and LinkedIn URL on your account page are optional.
+- **Over SSH:** run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal, open the link it prints on any device, sign in, then paste back the address the browser ends on. Or connect with `ssh -L 33418:localhost:33418` and use `/mcp` as above.
+- **To switch account:** run `claude mcp logout plugin:devgenie:devgenie-core`, sign out of Google or Microsoft in your browser, then Authenticate again. `/devgenie:setup` also explains the "port 33418 is already in use" message.
+- **Removed: the `signin.mjs` sign-in command and the plugin's own saved sign-in.** Releases 0.3.9 to 0.3.23 kept a saved sign-in in `~/.devgenie/auth/`; nothing reads it any more, and you may delete that folder.
+- **Changed: the DevGenie logo shows at every session start.**
+- **New: the session logo shows which DevGenie version you have installed,** and adds "update available: run /devgenie:update" when Claude Code already knows of a newer release.
+- **Fixed: one unreadable history file no longer empties the whole history.** The session and step records keep every source they can read and name the one they could not; when a session cannot be recorded, the session-end step says so in one line instead of failing quietly.
+
 ## 0.3.23
 
 - **Fixed: `/devgenie:test --undo` only ever removes files inside your project.** It checks every path in its install record first and refuses, changing nothing, when a path points outside the project or through a link. Installing the test practice makes the same check.

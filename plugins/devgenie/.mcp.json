@@ -3,7 +3,12 @@
     "devgenie-core": {
       "type": "http",
       "url": "https://devgenie.smartgenie.co.uk/mcp",
-      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/headers-helper.mjs\""
+      "oauth": {
+        "clientId": "267d7aab-6fcc-437c-9632-e24c055f713f",
+        "callbackPort": 33418,
+        "authServerMetadataUrl": "https://devgeniecustomers.ciamlogin.com/2df6b9a3-243d-43ba-8a63-16e92f909056/v2.0/.well-known/openid-configuration",
+        "scopes": "https://devgenie.smartgenie.co.uk/mcp/mcp.access offline_access"
+      }
     }
   }
 }

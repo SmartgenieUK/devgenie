@@ -1,6 +1,6 @@
 ---
 name: setup
-description: "Idempotent first-run preflight for DevGenie (/devgenie:setup). Checks the Claude Code version, reports each dependency honestly (never 'missing' for something installed-but-stale), detects a stale session that needs a restart, reports whether you are signed in and gives the sign-in command, then confirms your account resolves against the server. Safe to re-run; holds no methodology and never handles a credential itself."
+description: "Idempotent first-run preflight for DevGenie (/devgenie:setup). Checks the Claude Code version, reports each dependency honestly (never 'missing' for something installed-but-stale), detects a stale session that needs a restart, tells you how to sign in with Claude Code's own /mcp Authenticate, then confirms your account resolves against the server. Safe to re-run; holds no methodology and never handles a credential itself."
 allowed-tools: [Bash]
 ---
 
@@ -16,7 +16,7 @@ This command holds **no methodology**. Its whole job is to turn "it didn't work"
 node "${CLAUDE_PLUGIN_ROOT}/skills/setup/setup.mjs"
 ```
 
-Show its output verbatim, then act on the named state — do **not** paper over it. The output ends with two lines: whether a DevGenie sign-in is saved on this machine (and for which account, and until when), and the sign-in command with its full path.
+Show its output verbatim, then act on the named state — do **not** paper over it. The output ends with how to sign in: Claude Code signs you in to DevGenie itself, through `/mcp`.
 
 - **`version-too-old` / `version-unknown`** — stop. Tell the user to update Claude Code to **≥ v2.1.154** and re-run `/devgenie:setup`. Never assume the version is fine.
 - **`missing-deps`** — stop. The named tool(s) are genuinely absent; the user installs them, then re-runs `/devgenie:setup`.
@@ -28,9 +28,15 @@ Show its output verbatim, then act on the named state — do **not** paper over 
 Only on `ready`. Call the **`get_entitlements`** MCP tool once (it takes no credential argument — identity is resolved server-side from the sign-in).
 
 - **On success** — if the result's `deferred_notice` is not empty, show it to the user exactly as written (the server names the plan and what it includes); otherwise say "DevGenie is ready — you're on the **<tier>** plan." Never name a plan the server did not name. Then give the next step: run `/devgenie:new` in the folder for your project. Onboarding is done.
-- **On `AUTH_INVALID`, or when the `get_entitlements` tool is not available (DevGenie shows as failed to connect)** — you are not signed in. Deliver this owned message, with the command exactly as Step 1 printed it; do **not** echo the raw error envelope:
+- **On `AUTH_INVALID`, or when the `get_entitlements` tool is not available (in `/mcp` DevGenie shows "Needs authentication" or failed to connect)** — you are not signed in. Deliver this owned message; do **not** echo the raw error envelope:
 
-  > Sign in to DevGenie: in a terminal of your own, not through Claude (a second terminal or SSH session works), run the sign-in command shown above and follow what it says. Do not run it here or with a `!` prefix: it reads from a real keyboard and refuses anything else. Then restart Claude Code and re-run `/devgenie:setup`. If DevGenie still fails to connect after you have signed in, accept Claude Code's trust prompt for this folder and try again. No account yet? Create one at https://devgenie.smartgenie.co.uk/portal.
+  > Sign in to DevGenie from Claude Code: run `/mcp`, choose `plugin:devgenie:devgenie-core`, then **Authenticate**. Your browser opens; sign in with your DevGenie account (Google or email). Claude Code keeps and refreshes the sign-in, so there is nothing to copy or paste. Then re-run `/devgenie:setup`. If DevGenie still does not connect, accept Claude Code's trust prompt for this folder and try again. No account yet? Create one at https://devgenie.smartgenie.co.uk/portal.
+
+  Add the line that fits, only when the user's situation calls for it:
+
+  - **Over SSH (the browser is on another machine).** Either run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal (it needs Claude Code 2.1.186 or later; on an older version, update Claude Code or use `ssh -L 33418:localhost:33418` below): open the link it prints on any device, sign in, and when the browser ends on a page that does not load, copy that page's address and paste it back into the terminal. Or connect with the sign-in port forwarded, `ssh -L 33418:localhost:33418 <host>`, and use `/mcp` Authenticate as above.
+  - **"OAuth callback port 33418 is already in use."** That is Claude Code's own message: something else holds port 33418. Usually it is an SSH session opened with `-L 33418:localhost:33418`, or another Claude Code window in the middle of signing in. Close it, then Authenticate again.
+  - **Signed in as the wrong account, or to switch account.** Run `claude mcp logout plugin:devgenie:devgenie-core` in a terminal, sign out of Google or Microsoft in your browser (Authenticate reuses the browser's signed-in account and does not offer a choice), then run `/mcp` and Authenticate again.
 
 - **On `UPGRADE_REQUIRED`** — you are signed in, but there is no active account or plan yet; that is fixed at https://devgenie.smartgenie.co.uk/portal. Show the error's `message` exactly as written (it says what to do there: create or reactivate your account, or choose a plan), then tell the user to re-run `/devgenie:setup` once that is done.
 
@@ -40,7 +46,7 @@ Only on `ready`. Call the **`get_entitlements`** MCP tool once (it takes no cred
 
 ## Hard rules
 
-- **Never run the sign-in command for the user.** It runs only in a terminal the user controls, outside Claude. Give the command; the user runs it. Never offer to run it here, through Claude or with a `!` prefix; it reads from a real keyboard and refuses anything else, so it fails there. It runs in a separate terminal or SSH session.
-- **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. `setup.mjs` makes no server call and holds no credential; it reports only the account and the expiry — keep it that way.
+- **Never sign in for the user.** Signing in happens in Claude Code's `/mcp` (or with `claude mcp login` in the user's terminal) and in the user's browser. Give the steps; the user takes them.
+- **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. Claude Code keeps it; `setup.mjs` makes no server call and holds no credential — keep it that way.
 - **Never fabricate a pass.** An unknown Claude Code version is `version-unknown`, not "probably fine." A stale dependency is `needs-restart`, never `missing`.
 - **Never advance the build.** `setup` readies the environment; it does not run `/devgenie:new` or any build step.
