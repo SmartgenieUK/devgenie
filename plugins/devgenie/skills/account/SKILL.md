@@ -39,5 +39,5 @@ Last line: `Choose Pro: <plans_url>` for lite, otherwise `Manage your plan and b
 ## Hard rules
 
 - **Never sign in for the user.** Signing in happens in Claude Code's `/mcp` (or with `claude mcp login` in the user's terminal) and in the user's browser. Give the steps; the user takes them.
-- **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. Claude Code keeps it; `setup.mjs` makes no server call and holds no credential — keep it that way.
+- **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. Claude Code keeps it; `setup.sh` makes no server call and holds no credential — keep it that way.
 - Never hold credentials, fabricate a pass, or advance the build.

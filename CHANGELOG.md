@@ -1,5 +1,10 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.26
+
+- **Changed: DevGenie starts without Node.** The session logo and the first step of `/devgenie:setup` now run as plain shell scripts, so a machine without Node shows the logo with no hook error, and setup says Node is missing and how to install it (the installer from https://nodejs.org, or `brew install node` on macOS). Other DevGenie commands still need Node for now.
+- **Unchanged: signing up.** Any email works; the company name and LinkedIn URL on your account page are optional.
+
 ## 0.3.25
 
 - **New: `/devgenie:account` shows your DevGenie account.** It prints the email you are signed in with, your organisation and your plan, and for a paid plan when it renews or ends, with links to manage it. The details come from the DevGenie server, not from anything stored on your machine.

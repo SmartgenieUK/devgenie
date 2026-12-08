@@ -1,4 +1,5 @@
 // test/signin-plugin.mjs — CR-243 slice 2 (0.3.24): sign in through Claude Code's own /mcp Authenticate.
+// CR-265 (0.3.26): the session logo and setup's first step are POSIX sh; the Node versions are gone.
 //
 // Pins the server entry (an oauth block with exactly the four values of the pre-registered public client, no
 // headersHelper, no static headers, no client secret), the absence of the removed sign-in scripts, the setup text
@@ -11,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(REPO, p), "utf8").split("\r").join("");
-const VERSION = "0.3.25";
+const VERSION = "0.3.26";
 const SERVER = "https://devgenie.smartgenie.co.uk/mcp";
 const OAUTH = {
   clientId: "267d7aab-6fcc-437c-9632-e24c055f713f",
@@ -41,10 +42,11 @@ check("the oauth block is exactly the public client's four values",
 check("no headersHelper, no static headers, no client secret",
   !("headersHelper" in entry) && !("headers" in entry) && !/secret/i.test(JSON.stringify(mcp)));
 
-for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs"]) {
+for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs",
+  "scripts/session-logo.mjs", "skills/setup/setup.mjs"]) {
   check(`plugins/devgenie/${p} is gone`, !existsSync(join(REPO, "plugins/devgenie", p)));
 }
-for (const p of ["skills/setup/SKILL.md", "skills/setup/setup.mjs", "scripts/session-logo.mjs", "skills/account/SKILL.md"]) {
+for (const p of ["skills/setup/SKILL.md", "skills/setup/setup.sh", "scripts/session-logo.sh", "skills/account/SKILL.md"]) {
   check(`ships plugins/devgenie/${p}`, existsSync(join(REPO, "plugins/devgenie", p)));
 }
 
@@ -52,9 +54,14 @@ const skill = read("plugins/devgenie/skills/setup/SKILL.md");
 check("setup sends sign-in to /mcp Authenticate", /`\/mcp`/.test(skill) && /Authenticate/.test(skill) && skill.includes("plugin:devgenie:devgenie-core"));
 check("setup no longer sends sign-in to a terminal of the user's own or names the helper",
   !/terminal of your own|signin\.mjs|headers-helper|headersHelper/i.test(skill));
-const helper = read("plugins/devgenie/skills/setup/setup.mjs");
+const helper = read("plugins/devgenie/skills/setup/setup.sh");
 check("the setup helper names /mcp and imports no removed script", /\/mcp/.test(helper) && !/signin-lib|signin\.mjs|headers-helper/.test(helper));
-check("the session logo imports no removed script", !/signin-lib|signin\.mjs|headers-helper/.test(read("plugins/devgenie/scripts/session-logo.mjs")));
+check("the session logo names no removed script", !/signin-lib|signin\.mjs|headers-helper/.test(read("plugins/devgenie/scripts/session-logo.sh")));
+check("setup runs its helper with sh", skill.includes('sh "${CLAUDE_PLUGIN_ROOT}/skills/setup/setup.sh"'));
+const hooks = JSON.parse(read("plugins/devgenie/hooks/hooks.json"));
+const startCmds = (hooks.hooks?.SessionStart || []).flatMap((m) => m.hooks || []).map((h) => h.command);
+check("the SessionStart hook runs the logo with sh, not Node",
+  JSON.stringify(startCmds) === JSON.stringify(['sh "${CLAUDE_PLUGIN_ROOT}/scripts/session-logo.sh"']), JSON.stringify(startCmds));
 
 const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
 const market = JSON.parse(read(".claude-plugin/marketplace.json"));
