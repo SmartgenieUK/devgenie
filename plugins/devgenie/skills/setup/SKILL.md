@@ -13,13 +13,13 @@ This command holds **no methodology**. Its whole job is to turn "it didn't work"
 ## Step 1 — Run the environment preflight
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/skills/setup/setup.mjs"
+sh "${CLAUDE_PLUGIN_ROOT}/skills/setup/setup.sh"
 ```
 
 Show its output verbatim, then act on the named state — do **not** paper over it. The output ends with how to sign in: Claude Code signs you in to DevGenie itself, through `/mcp`.
 
 - **`version-too-old` / `version-unknown`** — stop. Tell the user to update Claude Code to **≥ v2.1.154** and re-run `/devgenie:setup`. Never assume the version is fine.
-- **`missing-deps`** — stop. The named tool(s) are genuinely absent; the user installs them, then re-runs `/devgenie:setup`.
+- **`missing-deps`** — stop. The named tool(s) were not found in checked locations; the output prints Node’s install route when needed. The user follows the guidance, then re-runs `/devgenie:setup`.
 - **`needs-restart`** — stop. The tool is installed but not visible to **this** session (a stale PATH). Tell the user to **restart Claude Code** and re-run — **do not** tell them to reinstall.
 - **`ready`** — the environment is good; continue to Step 2.
 
@@ -47,6 +47,6 @@ Only on `ready`. Call the **`get_entitlements`** MCP tool once (it takes no cred
 ## Hard rules
 
 - **Never sign in for the user.** Signing in happens in Claude Code's `/mcp` (or with `claude mcp login` in the user's terminal) and in the user's browser. Give the steps; the user takes them.
-- **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. Claude Code keeps it; `setup.mjs` makes no server call and holds no credential — keep it that way.
+- **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. Claude Code keeps it; `setup.sh` makes no server call and holds no credential — keep it that way.
 - **Never fabricate a pass.** An unknown Claude Code version is `version-unknown`, not "probably fine." A stale dependency is `needs-restart`, never `missing`.
 - **Never advance the build.** `setup` readies the environment; it does not run `/devgenie:new` or any build step.
