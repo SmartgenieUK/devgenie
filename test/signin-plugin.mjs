@@ -1,8 +1,10 @@
 // test/signin-plugin.mjs — CR-243 slice 2 (0.3.24): sign in through Claude Code's own /mcp Authenticate.
 // CR-265 (0.3.26): the session logo and setup's first step are POSIX sh; the Node versions are gone.
+// CR-261 (0.3.28, owner ruling HITL-119 "a"): the entry carries exactly one static header, X-DevGenie-Plugin-Version,
+// equal to plugin.json's version; any other header, a headersHelper or a client secret is refused.
 //
-// Pins the server entry (an oauth block with exactly the four values of the pre-registered public client, no
-// headersHelper, no static headers, no client secret), the absence of the removed sign-in scripts, the setup text
+// Pins the server entry (an oauth block with exactly the four values of the pre-registered public client, the one
+// version header, no headersHelper, no other header, no client secret), the absence of the removed sign-in scripts, the setup text
 // (/mcp, Authenticate, no own-terminal sign-in command), the session logo, and the release version.
 // No network, no node_modules, no real sign-in.
 //   node test/signin-plugin.mjs
@@ -12,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(REPO, p), "utf8").split("\r").join("");
-const VERSION = "0.3.27";
+const VERSION = "0.3.28";
 const SERVER = "https://devgenie.smartgenie.co.uk/mcp";
 const OAUTH = {
   clientId: "267d7aab-6fcc-437c-9632-e24c055f713f",
@@ -35,12 +37,20 @@ const servers = Object.keys(mcp.mcpServers || {});
 const entry = mcp.mcpServers?.["devgenie-core"] || {};
 check("one server, devgenie-core", servers.length === 1 && servers[0] === "devgenie-core");
 check("http to the DevGenie server", entry.type === "http" && entry.url === SERVER);
-check("the entry has only type, url and oauth", JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(["oauth", "type", "url"]),
+check("the entry has only type, url, headers and oauth", JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(["headers", "oauth", "type", "url"]),
   Object.keys(entry).join(","));
 check("the oauth block is exactly the public client's four values",
   JSON.stringify(entry.oauth) === JSON.stringify(OAUTH), JSON.stringify(entry.oauth));
-check("no headersHelper, no static headers, no client secret",
-  !("headersHelper" in entry) && !("headers" in entry) && !/secret/i.test(JSON.stringify(mcp)));
+const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
+const VERSION_HEADER = "X-DevGenie-Plugin-Version";
+const headers = entry.headers;
+check(`headers are exactly ${VERSION_HEADER} (no other header, no Authorization or Bearer)`,
+  headers !== null && typeof headers === "object" && !Array.isArray(headers)
+    && JSON.stringify(Object.keys(headers)) === JSON.stringify([VERSION_HEADER]), JSON.stringify(headers));
+check(`${VERSION_HEADER} equals plugin.json's version`, headers?.[VERSION_HEADER] === plugin.version,
+  `${headers?.[VERSION_HEADER]} vs ${plugin.version}`);
+check("no headersHelper, no client secret, no Bearer",
+  !("headersHelper" in entry) && !/secret|bearer|authorization/i.test(JSON.stringify(mcp)));
 
 for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs",
   "scripts/session-logo.mjs", "skills/setup/setup.mjs"]) {
@@ -63,7 +73,6 @@ const startCmds = (hooks.hooks?.SessionStart || []).flatMap((m) => m.hooks || []
 check("the SessionStart hook runs the logo with sh, not Node",
   JSON.stringify(startCmds) === JSON.stringify(['sh "${CLAUDE_PLUGIN_ROOT}/scripts/session-logo.sh"']), JSON.stringify(startCmds));
 
-const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
 const market = JSON.parse(read(".claude-plugin/marketplace.json"));
 check("plugin.json declares no install options (no userConfig)", !("userConfig" in plugin), Object.keys(plugin.userConfig || {}).join(","));
 check(`plugin.json is ${VERSION}`, plugin.version === VERSION, plugin.version);

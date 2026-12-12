@@ -3,6 +3,9 @@
     "devgenie-core": {
       "type": "http",
       "url": "https://devgenie.smartgenie.co.uk/mcp",
+      "headers": {
+        "X-DevGenie-Plugin-Version": "0.3.28"
+      },
       "oauth": {
         "clientId": "267d7aab-6fcc-437c-9632-e24c055f713f",
         "callbackPort": 33418,

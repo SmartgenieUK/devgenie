@@ -1,5 +1,10 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.28
+
+- **Changed: the plugin tells the DevGenie service which version it is.** Each request to the DevGenie server carries one header, `X-DevGenie-Plugin-Version`, holding this plugin's version number, so DevGenie can see which versions are in use. It carries nothing else: no key, token or account detail. Signing in is unchanged and stays with Claude Code's own `/mcp` Authenticate (CR-261).
+- **Unchanged: signing up.** Any email works; the company name and LinkedIn URL on your account page are optional.
+
 ## 0.3.27
 
 - **New: `/devgenie:dashboard` generates a local HTML snapshot** of recorded events, source health and recorded ownership, with counts and expandable details. Requires Node; open the printed file path in your browser.
