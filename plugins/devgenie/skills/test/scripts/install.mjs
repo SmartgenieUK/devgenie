@@ -9,6 +9,15 @@
 // It copies the test gate, the records library the gate writes its history through, and the commit hook into the project, writes the kit files it is handed (it reads them, never
 // interprets them), and records what it wrote in the project's one ownership record (.devgenie/ownership.json, through the shared library; an older .devgenie/test-gate.install.json is still read) so that --undo removes exactly that and
 // nothing the developer owns or has edited. Run with no flag again at any time: it is idempotent.
+// Exceptional success boundaries share the library's observational writer.
+function recordHistory(library, project, kind, practice) {
+  try { library.recordOwnershipEvent(project, kind, practice); }
+  catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${String(error?.message ?? error).replace(/[\r\n\t]/g, " ")}`); }
+    catch { /* Recording must not affect a successful operation. */ }
+  }
+}
+
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -220,6 +229,7 @@ if (opts.undo) {
   if (existsSync(RECORD)) { rmSync(RECORD); say(`removed ${rel(RECORD)}`); }
   pruneEmpty(join(dg, "kit", "test"), dg);
   pruneEmpty(join(dg, "kit"), dg);
+  if (!Object.hasOwn(found.practices, "test")) recordHistory(library, project, "remove", "test"); // rule: test-legacy-remove-history
   say("Undone. The history (.devgenie/events.jsonl, and any older .devgenie/test-runs.jsonl) and the receipt (.devgenie/test-receipt.json) are kept.");
   process.exit(0);
 }
@@ -376,6 +386,8 @@ if (opts.kit !== null) {
   const incoming = join(dg, "kit-incoming");
   if (dir.startsWith(incoming + sep)) { rmSync(dir, { recursive: true, force: true }); if (existsSync(incoming) && readdirSync(incoming).length === 0) rmdirSync(incoming); }
 }
+
+if (probe) recordHistory(library, project, "install", "test"); // rule: test-carry-on-history
 
 say(`Run the gate with: node .devgenie/test-gate.mjs`);
 if (wantHook) say("The commit hook blocks Claude's git commits while the test gate is red. It takes effect only in a new Claude Code session: start one, ask Claude to commit with a failing test, and expect the block. Switch it off with DEVGENIE_TEST_GATE=off or \"enforce\": false in .devgenie/test-gate.json, or run install.mjs --undo.");

@@ -2,7 +2,7 @@
 // Offline project cleanup, composing the installed practices' existing undo paths.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -15,12 +15,12 @@ const STAGED = [
   ".devgenie/kit-incoming/cac/files/ADMISSION.md",
   ".devgenie/kit-incoming/cac/files/cac-check.mjs",
 ];
-const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "step-ledger.jsonl", "events.jsonl", "ownership.json"].map((p) => ".devgenie/" + p);
+const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "step-ledger.jsonl", "dashboard.html", "events.jsonl", "ownership.json"].map((p) => ".devgenie/" + p);
 const OWNERSHIP = ".devgenie/ownership.json";
-const OWNABLE = ["sessions", "cac", "test", "task"]; // the practices whose install record has moved into the ownership record; the others keep their own file
+const OWNABLE = ["sessions", "cac", "test", "task", "raise", "coarch"]; // the practices whose install record has moved into the ownership record; the others keep their own file
 const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/cac", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
 const BUILT = ["state.json", "config.json", "intake.json", "gate.json", "profile.json", "design.json", "gate-ledger.jsonl"].map((p) => ".devgenie/" + p)
-  .concat([".claude/statusline.mjs", ".claude/hooks/record-tokens.sh"]);
+  .concat([".claude/statusline.mjs", ".claude/statusline.sh", ".claude/hooks/record-tokens.sh"]);
 const PRACTICES = [
   ["task", ".devgenie/task-pointer.json", "../../task/scripts/task.mjs"],
   ["test", ".devgenie/test-gate.install.json", "../../test/scripts/install.mjs"],
@@ -102,7 +102,7 @@ function readRecords(p) {
         if (!hashOk(hash)) refuse("An install record has an invalid file hash.");
         if (name === "task") { validPath(file); add(".claude/hooks/" + file); }
         else add(file);
-        if (name === "sessions" && !["statusline", "session-end", "step-log", "local-records"].some((f) => file === ".devgenie/sessions/" + f + ".mjs")) refuse("Unexpected session output path.");
+        if (name === "sessions" && !["statusline.sh", "statusline.mjs", "session-end.mjs", "step-log.mjs", "local-records.mjs"].some((f) => file === ".devgenie/sessions/" + f)) refuse("Unexpected session output path.");
         if (name === "cac" && ![".devgenie/cac-check.mjs", ".devgenie/cac-hook.mjs", ".devgenie/cac-local-records.mjs"].includes(file) && !file.startsWith(".devgenie/kit/cac/")) refuse("Unexpected admission output path.");
       }
       if (name === "task") {
@@ -238,7 +238,7 @@ function preflightHardlinks(p, names) {
 
 // A read-only model of the existing undo decisions. Its output is also the apply report.
 function projectPlan(p, data, nodes) {
-  const lines = [], reported = new Set(), cleanup = [];
+  const lines = ["Practice removal may create .devgenie/events.jsonl during apply; final cleanup removes that history too."], reported = new Set(), cleanup = [];
   function include(name) {
     let current = name;
     while (current && current !== ".") {
@@ -265,7 +265,7 @@ function projectPlan(p, data, nodes) {
     if (!has(name)) return;
     nodes.delete(name);
     notice(message, name);
-    if (own) cleanup.push({ name, type: "file" });
+    if (own && name !== ".devgenie/events.jsonl") cleanup.push({ name, type: "file" });
   }
   function emptyDirectory(name, own = false) {
     if (homeDevGenie(p, name)) {
@@ -275,7 +275,7 @@ function projectPlan(p, data, nodes) {
     if (nodes.get(name)?.type !== "directory" || [...nodes.keys()].some((key) => key.startsWith(name + "/"))) return;
     nodes.delete(name);
     notice("removes: " + name, name);
-    if (own) cleanup.push({ name, type: "directory" });
+    if (own && name !== ".devgenie/events.lock") cleanup.push({ name, type: "directory" });
   }
   function prune(name, stop) {
     while (name !== stop && has(name)) {
@@ -396,8 +396,9 @@ function projectPlan(p, data, nodes) {
         if (r.sessions.end_created && obj.hooks?.SessionEnd?.length === 0) delete obj.hooks.SessionEnd;
         if (r.sessions.hooks_created && obj.hooks && !Object.keys(obj.hooks).length) delete obj.hooks;
       }
-      const status = { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' };
-      if (r.sessions.statusline_added && same(obj.statusLine, status)) delete obj.statusLine;
+      const statuses = [{ type: "command", command: 'sh "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.sh"' },
+        { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' }];
+      if (r.sessions.statusline_added && statuses.some((status) => same(obj.statusLine, status))) delete obj.statusLine;
       saveSettings(obj, "sessions", r.sessions.settings_created);
     }
     for (const [file, hash] of Object.entries(r.sessions.files)) owned(file, hash);
@@ -430,6 +431,10 @@ function projectPlan(p, data, nodes) {
   }
   if (r["coarch"]) {
     for (const file of r["coarch"].files.map((f) => ({ ...f, path: kitDestination("coarch", f.path) }))) {
+      if (!["docs/briefs/TEMPLATE.md", "docs/briefs/INDEX.md"].includes(file.path)) {
+        if (has(file.path)) notice("kept: " + file.path + " (not a brief starter)", file.path);
+        continue;
+      }
       if (!has(file.path)) continue;
       if (text(file.path) === file.body) remove(file.path, "removes: " + file.path + " (identical to the DevGenie starter; kept if you changed it)");
       else notice("kept: " + file.path + " (differs from the DevGenie original)", file.path);
@@ -485,6 +490,7 @@ function runUndo(p, name, args) {
     encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024,
   });
   p.undoOutput.push({ name, stdout: result.stdout ?? "", stderr: result.stderr ?? "" });
+  if (result.stderr) process.stderr.write(result.stderr);
   if (result.error || result.status !== 0) refuse(name + " undo stopped; earlier completed changes remain. The project stays on the list.");
 }
 function cleanupRaise(p) {
@@ -495,7 +501,52 @@ function cleanupRaise(p) {
     const expected = Buffer.from(file.body.replace(/\r\n/g, "\n")).toString("base64");
     if (body === expected) rmSync(destination);
   }
-  rmSync(join(p.root, ".devgenie/kit-raise.json"));
+  if (info(join(p.root, ".devgenie/kit-raise.json"))) rmSync(join(p.root, ".devgenie/kit-raise.json"));
+}
+async function recordRaiseRemoval(p) {
+  try {
+    const library = await import(new URL("../../../scripts/local-records.mjs", import.meta.url));
+    library.recordOwnershipEvent(p.root, "remove", "raise");
+  } catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${display(error?.message ?? error)}`); }
+    catch { /* History never changes cleanup success. */ }
+  }
+}
+function cleanupHistory(p) {
+  const dir = join(p.root, ".devgenie"), lock = join(dir, "events.lock"), stream = join(dir, "events.jsonl");
+  // Recheck every ancestor after the undos, including paths absent in the saved plan.
+  let ancestor = parse(p.root).root;
+  for (const part of relative(ancestor, p.root).split(sep).filter(Boolean)) {
+    ancestor = join(ancestor, part);
+    const st = info(ancestor);
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) refuse("History cleanup has a linked or uncheckable parent.");
+  }
+  checkPath(p, dir, true);
+  if (!info(dir)) return;
+  checkPath(p, lock, true);
+  let held;
+  try {
+    try { mkdirSync(lock); // rule: cleanup-acquire-own-lock
+    } catch (error) { refuse("Cannot acquire history cleanup lock .devgenie/events.lock: " + display(error.message)); }
+    held = info(lock);
+    checkPath(p, dir, true);
+    const stat = info(stream);
+    const streamReason = stat && (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1)
+      ? "Cannot clean .devgenie/events.jsonl: linked or nonregular history stream." : null;
+    if (streamReason) refuse(streamReason); // rule: final-history-stream-safe
+    if (stat) {
+      const current = info(stream);
+      if (!current || current.dev !== stat.dev || current.ino !== stat.ino) refuse("History stream changed after inspection.");
+      rmSync(stream);
+    }
+  } finally {
+    if (held) {
+      checkPath(p, lock, true);
+      const current = info(lock);
+      if (!current || current.dev !== held.dev || current.ino !== held.ino || readdirSync(lock).length) refuse("History cleanup lock changed; it was retained.");
+      rmdirSync(lock);
+    }
+  }
 }
 function cleanupLeftovers(p) {
   for (const action of p.plan.cleanup) {
@@ -511,7 +562,7 @@ function cleanupLeftovers(p) {
     }
   }
 }
-function applyProject(p) {
+async function applyProject(p) {
   p.undoOutput = [];
   if (p.records.task) {
     runUndo(p, "task", ["uninstall"]);
@@ -528,11 +579,12 @@ function applyProject(p) {
   if (p.records.raise) {
     runUndo(p, "raise", ["guard-off"]);
     cleanupRaise(p);
+    await recordRaiseRemoval(p); // rule: raise-cleanup-history
   }
   if (p.records["coarch"]) {
     runUndo(p, "coarch", ["remove", ".devgenie/kit/coarch.json"]);
-    rmSync(join(p.root, ".devgenie/kit/coarch.json"));
   }
+  cleanupHistory(p); // rule: final-history-recheck
   cleanupLeftovers(p);
   for (const line of p.plan.lines) {
     const kept = /^kept: (.*) \(differs from the DevGenie original\)$/.exec(line);
@@ -619,7 +671,7 @@ function argumentsFor(argv) {
   if (opts.also.length && !opts.all) return null;
   return { verb, opts };
 }
-function main() {
+async function main() {
   const parsed = argumentsFor(process.argv.slice(2));
   if (!parsed) { say("refused: Use plan or apply, optionally --all and repeated --also <folder>; --also needs --all."); return 2; }
   const { verb, opts } = parsed;
@@ -665,7 +717,7 @@ function main() {
   }
   for (const p of projects) {
     say("Project: " + display(p.root));
-    try { applyProject(p); completed.add(p.canonical); }
+    try { await applyProject(p); completed.add(p.canonical); }
     catch (error) { failed = true; say("refused: " + display(p.root) + ": " + display(error.message)); }
   }
   updateList(store, list.projects.filter((entry) => !completed.has(entry.root)), opts.all);
@@ -675,5 +727,5 @@ function main() {
   if (opts.all) machineAdvice();
   return failed ? 1 : 0;
 }
-try { process.exitCode = main(); }
+try { process.exitCode = await main(); }
 catch (error) { say("refused: " + display(error.message)); process.exitCode = 1; }

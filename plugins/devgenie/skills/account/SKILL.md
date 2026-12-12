@@ -20,6 +20,8 @@ For pro/enterprise only, add exactly one line: `Renews on <period_end>` when ren
 
 Last line: `Choose Pro: <plans_url>` for lite, otherwise `Manage your plan and billing: <account_url>`. Use `account.plans_url` and `account.account_url` from the response. Never substitute upgrade_url, invent facts, promise Pro can be bought, or link checkout. If account is missing on an older server, use the CORE_UNREACHABLE retry guidance below without inventing account facts. Never render a Lite summary on any error.
 
+- **Update notice (every success).** If the result's `latest_plugin_version` is three numbers separated by dots (for example `0.3.27`), run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/session-logo.sh" <that version>` and show the one line it prints exactly as written; it prints nothing when this plugin is already that version or newer, and then say nothing about updates. Skip this when the field is null or missing.
+
 - **On `AUTH_INVALID`, or when the `get_entitlements` tool is not available (in `/mcp` DevGenie shows "Needs authentication" or failed to connect)** — you are not signed in. Deliver this owned message; do **not** echo the raw error envelope:
 
   > Sign in to DevGenie from Claude Code: run `/mcp`, choose `plugin:devgenie:devgenie-core`, then **Authenticate**. Your browser opens; sign in with your DevGenie account (Google or email). Claude Code keeps and refreshes the sign-in, so there is nothing to copy or paste. Then re-run `/devgenie:setup`. If DevGenie still does not connect, accept Claude Code's trust prompt for this folder and try again. No account yet? Create one at https://devgenie.smartgenie.co.uk/portal.

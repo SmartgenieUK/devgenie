@@ -2,7 +2,7 @@
 // briefs.mjs - the file mechanics of two-window working, run from the project root. It writes what it is handed and
 // records status changes; the instructions and the starter files themselves come from DevGenie's kit.
 //
-//   node briefs.mjs install <kit.json>   write each kit file that is not in the project yet; keep existing files
+//   node briefs.mjs install <kit.json> [--without-ownership-record] write each kit file that is not in the project yet; keep existing files
 //   node briefs.mjs set <brief> <status> set a brief's status in the brief and the index, and add one report line
 //   node briefs.mjs remove <kit.json>    delete the kit's files that are still exactly as installed
 //
@@ -10,8 +10,27 @@
 // The report is .devgenie/briefs.jsonl: one JSON line per status change, holding only the time, the brief's name and
 // the new status. It stays on this machine. Needs Node 18 or later and nothing else.
 
+// Exceptional success boundaries share the library's observational writer.
+function recordHistory(library, project, kind, practice) {
+  try { library.recordOwnershipEvent(project, kind, practice); }
+  catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${String(error?.message ?? error).replace(/[\r\n\t]/g, " ")}`); }
+    catch { /* Recording must not affect a successful operation. */ }
+  }
+}
+
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+
+const warning = (cause) => [
+  `DevGenie could not write its ownership record (${cause}).`,
+  "/devgenie:uninstall will NOT be able to remove what this install adds unless that is fixed.",
+  "Ask the developer which of three things to do, and do nothing until they answer:",
+  "  1. Fix the cause, then run this command again.",
+  "  2. Carry on without fixing it: run this command again with --without-ownership-record. Uninstall will then leave what it installs.",
+  "  3. Quit: stop here.",
+].join("\n");
+const warnOwnership = (cause) => console.error(warning(cause));
 
 // Where the briefs and their index live, relative to the project root.
 const BRIEFS_DIR = join("docs", "briefs");
@@ -43,12 +62,17 @@ function insideProject(rel) {
   return real === root || real.startsWith(root + sep);
 }
 
-/** The kit's files, each checked to stay inside the project. */
-function kitFiles(kitPath) {
+/** Read the complete response separately from its mapped destinations. */
+function readKit(kitPath) {
   if (!kitPath) fail("usage: install|remove <kit.json>", 2);
   if (!existsSync(kitPath)) fail(`no kit file ${kitPath}`);
   let kit;
   try { kit = JSON.parse(readFileSync(kitPath, "utf8")); } catch { fail(`${kitPath} is not valid JSON`); }
+  return kit;
+}
+
+/** The kit's files, each checked to stay inside the project. */
+function kitFiles(kit, kitPath) {
   if (!kit || !Array.isArray(kit.files)) fail(`${kitPath} has no files list`);
   return kit.files.map((f) => {
     if (!f || typeof f.path !== "string" || typeof f.body !== "string") fail(`${kitPath} holds a file without a path and body`);
@@ -60,21 +84,78 @@ function kitFiles(kitPath) {
   });
 }
 
-async function install(kitPath) {
+async function ownershipLibrary(command) {
   try {
-    const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
-    await recordProject(process.cwd());
-  } catch {}
-  for (const { to, shown, body } of kitFiles(kitPath)) {
-    if (present(to)) { console.log(`kept ${shown} (already there)`); continue; }
-    mkdirSync(dirname(to), { recursive: true });
-    writeFileSync(to, body);
-    console.log(`created ${shown}`);
+    const library = await import(new URL("../../../scripts/local-records.mjs", import.meta.url));
+    const required = command === "install" ? ["ownershipWritable", "writeOwnership"] : ["readOwnership", "removeOwnership"];
+    if (required.some((name) => typeof library[name] !== "function")) throw new Error("required ownership functions are missing");
+    return library;
+  } catch (error) {
+    fail(`cannot load the ownership records library (${error.message}); nothing was written`);
   }
 }
 
-function remove(kitPath) {
-  for (const { to, shown, body } of kitFiles(kitPath)) {
+function writtenList(written) {
+  console.error("This run had already written:");
+  for (const item of written) console.error(`  ${item}`);
+}
+
+async function install(kitPath, withoutOwnership) {
+  const project = process.cwd();
+  const library = await ownershipLibrary("install");
+  const kit = readKit(kitPath);
+  const files = kitFiles(kit, kitPath);
+  if (present(".devgenie") && !lstatSync(".devgenie").isDirectory()) fail(".devgenie is not a directory; nothing was written");
+  const probe = library.ownershipWritable(project);
+  if (probe) {
+    warnOwnership(probe.message);
+    if (!withoutOwnership) process.exit(3);
+  }
+  try {
+    const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
+    await recordProject(project);
+  } catch {}
+  const written = [];
+  for (const { to, shown, body } of files) {
+    if (present(to)) { console.log(`kept ${shown} (already there)`); continue; }
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, body);
+    written.push(shown);
+    console.log(`created ${shown}`);
+  }
+  if (!probe) {
+    const saved = library.writeOwnership(project, "coarch", kit);
+    if (!saved.ok) {
+      warnOwnership(saved.message);
+      writtenList(written);
+      process.exit(3);
+    }
+  }
+  // Consume only the project's fetched input after ownership success or authorized carry-on.
+  if (resolve(kitPath) === resolve(project, ".devgenie/kit/coarch.json")) {
+    // Native realpath follows links before "..", so a lexical match alone cannot consume another input.
+    const real = (p) => { try { return realpathSync.native(p); } catch { return null; } };
+    const staged = resolve(project, ".devgenie/kit/coarch.json"), own = real(dirname(staged));
+    try { if (own && real(dirname(kitPath)) === own) rmSync(staged); } catch (error) {
+      console.error(`briefs: cannot remove the fetched kit input ${kitPath}: ${error.message}`);
+      writtenList(written);
+      process.exit(1);
+    }
+  }
+  if (probe) {
+    recordHistory(library, project, "install", "coarch"); // rule: coarch-carry-on-history
+    console.log("Installed without an ownership record. /devgenie:uninstall will not remove these:");
+    for (const { shown } of files) console.log(`  ${shown}`);
+  }
+}
+
+async function remove(kitPath) {
+  const project = process.cwd();
+  const library = await ownershipLibrary("remove");
+  const owned = library.readOwnership(project);
+  if (!owned.ok) fail(`cannot read the ownership record (${owned.message}); nothing was removed`);
+  const kit = Object.hasOwn(owned.practices, "coarch") ? owned.practices.coarch : readKit(kitPath);
+  for (const { to, shown, body } of kitFiles(kit, kitPath)) {
     if (to !== join(BRIEFS_DIR, "TEMPLATE.md") && to !== join(BRIEFS_DIR, "INDEX.md")) { console.log(`kept ${shown} (not a coarch starter)`); continue; } // rule: coarch-starters-only
     if (!existsSync(to)) continue;
     if (readFileSync(to, "utf8") === body) { unlinkSync(to); console.log(`removed ${shown}`); }
@@ -82,6 +163,11 @@ function remove(kitPath) {
     const dir = dirname(to);
     if (dir !== "." && existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
   }
+  const removed = library.removeOwnership(project, "coarch");
+  if (!removed.ok) fail(`starter cleanup completed but cannot remove the ownership entry (${removed.message}); legacy input retained for retry`);
+  const legacy = join(project, ".devgenie/kit/coarch.json");
+  if (present(legacy)) rmSync(legacy);
+  if (!Object.hasOwn(owned.practices, "coarch")) recordHistory(library, project, "remove", "coarch"); // rule: coarch-legacy-remove-history
 }
 
 /** Whether staging holds a byte prefix this set invocation could have written. */
@@ -197,10 +283,19 @@ function set(brief, status) {
 
 const [command, ...args] = process.argv.slice(2);
 try {
-  if (command === "install") await install(args[0]);
-  else if (command === "remove") remove(args[0]);
-  else if (command === "set") set(args[0], args[1]);
-  else fail("usage: briefs.mjs install <kit.json> | set <brief> <status> | remove <kit.json>", 2);
+  const usage = () => fail("usage: briefs.mjs install <kit.json> [--without-ownership-record] | set <brief> <status> | remove <kit.json>", 2);
+  if (command === "install") {
+    const paths = args.filter((arg) => !arg.startsWith("--"));
+    const flags = args.filter((arg) => arg.startsWith("--"));
+    if (paths.length !== 1 || flags.length > 1 || flags.some((arg) => arg !== "--without-ownership-record")) usage();
+    await install(paths[0], flags.length === 1);
+  } else if (command === "remove") {
+    if (args.length !== 1 || args[0].startsWith("--")) usage();
+    await remove(args[0]);
+  } else if (command === "set") {
+    if (args.length !== 2 || args.some((arg) => arg.startsWith("--"))) usage();
+    set(args[0], args[1]);
+  } else usage();
 } catch (error) {
   // A file that cannot be read or written (permissions, a locked file): say which, and exit non-zero.
   fail(`${error.code ?? "error"} on ${String(error.path ?? "").replace(/\\/g, "/") || "a file"}: ${error.message}`);

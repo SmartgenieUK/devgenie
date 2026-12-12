@@ -5,6 +5,27 @@ trap '' PIPE
 # LOGO is already JSON-escaped, including its initial and final newline.
 LOGO='\n  ⣿⣿⣿⣿⣿⣿⣿⣿                              ⣿⣿⣿⣿⣿⣿⣿⣿                              ⣿⣿                \n  ⣿⣿      ⣿⣿                          ⣿⣿                                                        \n  ⣿⣿      ⣿⣿    ⣿⣿⣿⣿⣿⣿    ⣿⣿      ⣿⣿  ⣿⣿            ⣿⣿⣿⣿⣿⣿    ⣿⣿  ⣿⣿⣿⣿      ⣿⣿⣿⣿        ⣿⣿⣿⣿⣿⣿  \n  ⣿⣿      ⣿⣿  ⣿⣿      ⣿⣿  ⣿⣿      ⣿⣿  ⣿⣿    ⣿⣿⣿⣿  ⣿⣿      ⣿⣿  ⣿⣿⣿⣿    ⣿⣿      ⣿⣿      ⣿⣿      ⣿⣿\n  ⣿⣿      ⣿⣿  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿  ⣿⣿      ⣿⣿  ⣿⣿      ⣿⣿  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿  ⣿⣿      ⣿⣿      ⣿⣿      ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿\n  ⣿⣿      ⣿⣿  ⣿⣿            ⣿⣿  ⣿⣿    ⣿⣿      ⣿⣿  ⣿⣿          ⣿⣿      ⣿⣿      ⣿⣿      ⣿⣿        \n  ⣿⣿⣿⣿⣿⣿⣿⣿      ⣿⣿⣿⣿⣿⣿⣿⣿      ⣿⣿        ⣿⣿⣿⣿⣿⣿⣿⣿    ⣿⣿⣿⣿⣿⣿⣿⣿  ⣿⣿      ⣿⣿    ⣿⣿⣿⣿⣿⣿      ⣿⣿⣿⣿⣿⣿⣿⣿\n\n  Agentic Code Engineering\n'
 
+# Stable major.minor.patch versions, each part at most 2^53-1, compared numerically (shared by both awk programs).
+VERSIONS='
+    function decimal(n) { sub(/^0+/,"",n); return n=="" ? "0" : n }
+    function cmp(a,b) {
+        a=decimal(a); b=decimal(b)
+        if (length(a)!=length(b)) return length(a)>length(b) ? 1 : -1
+        return ("x" a)==("x" b) ? 0 : (("x" a)>("x" b) ? 1 : -1)
+    }
+    function version(v,    a,i) {
+        if (v !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+        split(v,a,".")
+        for (i=1;i<=3;i++) if (cmp(a[i],"9007199254740991")>0) return 0
+        return 1
+    }
+    function newer(a,b,    x,y,i,c) {
+        split(a,x,"."); split(b,y,".")
+        for (i=1;i<=3;i++) { c=cmp(x[i],y[i]); if (c) return c>0 }
+        return 0
+    }
+'
+
 # Conservative JSON subset: validate the whole root object, including unknown
 # members, with unique object keys and at most 64 nested containers. Strings
 # accept ordinary non-control bytes and simple escapes, but never Unicode escapes.
@@ -13,7 +34,7 @@ LOGO='\n  ⣿⣿⣿⣿⣿⣿⣿⣿                              ⣿⣿⣿⣿⣿�
 read_json() {
     [ -f "$1" ] || return
     { dd if="$1" bs=1 count=262145 2>/dev/null; printf '\001%s' "$?"; } |
-    LC_ALL=C awk '
+    LC_ALL=C awk "$VERSIONS"'
     function ws() { while (substr(s,p,1) ~ /^[ \t\r\n]$/) p++ }
     function string(    c,r) {
         if (substr(s,p++,1) != "\"") { bad=1; return "" }
@@ -62,23 +83,6 @@ read_json() {
         return id
     }
     function text(id) { return type[id]=="string" && val[id] !~ /[[:cntrl:]]/ }
-    function decimal(n) { sub(/^0+/,"",n); return n=="" ? "0" : n }
-    function cmp(a,b) {
-        a=decimal(a); b=decimal(b)
-        if (length(a)!=length(b)) return length(a)>length(b) ? 1 : -1
-        return ("x" a)==("x" b) ? 0 : (("x" a)>("x" b) ? 1 : -1)
-    }
-    function version(v,    a,i) {
-        if (v !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 0
-        split(v,a,".")
-        for (i=1;i<=3;i++) if (cmp(a[i],"9007199254740991")>0) return 0
-        return 1
-    }
-    function newer(a,b,    x,y,i,c) {
-        split(a,x,"."); split(b,y,".")
-        for (i=1;i<=3;i++) { c=cmp(x[i],y[i]); if (c) return c>0 }
-        return 0
-    }
     function path(v) {
         gsub(/\\/,"/",v)
         if (v ~ /^[A-Za-z]:\//) v="/" tolower(substr(v,1,1)) substr(v,3)
@@ -112,6 +116,11 @@ read_json() {
     }' "$2" "${3-}" "${4-}"
 }
 
+# Prints "newer" when version $1 is newer than version $2; both must be valid.
+newer_than() {
+    LC_ALL=C awk "$VERSIONS"'BEGIN { if (version(ARGV[1]) && version(ARGV[2]) && newer(ARGV[1],ARGV[2])) print "newer" }' "$1" "$2"
+}
+
 root=$(cd -P "$(dirname "$0")/.." && pwd)
 manifest=''
 if [ -n "$root" ]; then manifest=$(read_json "$root/.claude-plugin/plugin.json" manifest); fi
@@ -119,6 +128,14 @@ installed=${manifest%%'
 '*}
 name=${manifest#*'
 '}
+# CR-258 slice 2: `sh session-logo.sh <version>` is the command-time notice. A DevGenie command passes the newest
+# version the DevGenie server reported (get_entitlements' latest_plugin_version); this prints the tagline with the
+# update notice when that version is newer than this plugin's own manifest version, and nothing otherwise.
+if [ "$#" -gt 0 ]; then
+    if [ -n "$installed" ] && [ "$(newer_than "$1" "$installed")" = newer ]; then
+        printf '%s\n' "Agentic Code Engineering v$installed · update available: run /devgenie:update"
+    fi
+else
 notice=''
 if [ -n "$root" ] && [ -n "$installed" ]; then
     plugin=$(dirname "$root")
@@ -136,5 +153,6 @@ if [ -n "$root" ] && [ -n "$installed" ]; then
     LOGO=${LOGO%Agentic Code Engineering*}"Agentic Code Engineering v$installed$notice\\n"
 fi
 printf '%s\n' "{\"systemMessage\":\"$LOGO\"}"
+fi
 } 2>/dev/null
 exit 0

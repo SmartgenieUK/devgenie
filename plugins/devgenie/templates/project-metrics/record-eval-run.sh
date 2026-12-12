@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # record-eval-run.sh — append one eval-run-log row per eval run (score tied to prompt version).
 # Durable, append-only eval-run history (NOT the operational token-ledger): one line per eval
 # run — the Tier-2 analogue of record-gate.sh. Row shape is FROZEN by the
@@ -12,56 +12,56 @@
 # caller's word — so a ledger row can never disagree with the result it claims to record.
 # A missing or wrong-typed prompt_version is a hard fail (no silent row + exit 0).
 # Invoked by the agent-slice loop after each eval run.
-set -euo pipefail
+set -eu
 
 result_file=""
 run_id_arg=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --result) result_file="${2-}"; shift 2 ;;
-    --run-id) run_id_arg="${2-}"; shift 2 ;;
-    *) echo "record-eval-run: unknown argument '$1'" >&2; exit 1 ;;
+    --result) [ $# -ge 2 ] || exit 1; result_file="${2-}"; shift 2 ;;
+    --run-id) [ $# -ge 2 ] || exit 1; run_id_arg="${2-}"; shift 2 ;;
+    *) printf '%s\n' "record-eval-run: unknown argument '$1'" >&2; exit 1 ;;
   esac
 done
 
 command -v jq >/dev/null 2>&1 || {
-  echo "record-eval-run: jq not found on PATH — required to read the result file and build the row." >&2; exit 1; }
+  printf '%s\n' "record-eval-run: jq not found on PATH — required to read the result file and build the row." >&2; exit 1; }
 
 # --result is REQUIRED and must exist, be non-empty, and parse as JSON.
 # No result -> no provable row -> refuse; never append a guessed row and exit 0.
-[ -n "$result_file" ] || { echo "record-eval-run: --result is required (the eval-run result JSON file)" >&2; exit 1; }
-[ -s "$result_file" ] || { echo "record-eval-run: result file '$result_file' missing or empty — cannot derive a row from a result that isn't there" >&2; exit 1; }
-jq -e . "$result_file" >/dev/null 2>&1 || { echo "record-eval-run: result file '$result_file' is not valid JSON" >&2; exit 1; }
+[ -n "$result_file" ] || { printf '%s\n' "record-eval-run: --result is required (the eval-run result JSON file)" >&2; exit 1; }
+[ -s "$result_file" ] || { printf '%s\n' "record-eval-run: result file '$result_file' missing or empty — cannot derive a row from a result that isn't there" >&2; exit 1; }
+jq -e . "$result_file" >/dev/null 2>&1 || { printf '%s\n' "record-eval-run: result file '$result_file' is not valid JSON" >&2; exit 1; }
 
 # agent: REQUIRED non-empty string (read from the result file).
 agent="$(jq -r '.agent // empty' "$result_file")"
-[ -n "$agent" ] || { echo "record-eval-run: result file '$result_file' has no non-empty .agent" >&2; exit 1; }
+[ -n "$agent" ] || { printf '%s\n' "record-eval-run: result file '$result_file' has no non-empty .agent" >&2; exit 1; }
 
 # prompt_version: REQUIRED non-empty string — THE load-bearing tie the whole log exists for.
 # Fail loud if missing or empty; a row without a prompt version is a silent lie.
 prompt_version="$(jq -r '.prompt_version // empty' "$result_file")"
-[ -n "$prompt_version" ] || { echo "record-eval-run: result file '$result_file' has no non-empty .prompt_version — this is the load-bearing tie; refusing to write an unattributable row" >&2; exit 1; }
+[ -n "$prompt_version" ] || { printf '%s\n' "record-eval-run: result file '$result_file' has no non-empty .prompt_version — this is the load-bearing tie; refusing to write an unattributable row" >&2; exit 1; }
 
 # eval_spec.id: REQUIRED non-empty string.
 eval_spec_id="$(jq -r '.eval_spec.id // empty' "$result_file")"
-[ -n "$eval_spec_id" ] || { echo "record-eval-run: result file '$result_file' has no non-empty .eval_spec.id" >&2; exit 1; }
+[ -n "$eval_spec_id" ] || { printf '%s\n' "record-eval-run: result file '$result_file' has no non-empty .eval_spec.id" >&2; exit 1; }
 
 # eval_spec.version: REQUIRED non-empty string.
 eval_spec_version="$(jq -r '.eval_spec.version // empty' "$result_file")"
-[ -n "$eval_spec_version" ] || { echo "record-eval-run: result file '$result_file' has no non-empty .eval_spec.version" >&2; exit 1; }
+[ -n "$eval_spec_version" ] || { printf '%s\n' "record-eval-run: result file '$result_file' has no non-empty .eval_spec.version" >&2; exit 1; }
 
 # scores.aggregate: REQUIRED number.
-scores_aggregate_type="$(jq -r '.scores.aggregate | type' "$result_file" 2>/dev/null || echo "")"
-[ "$scores_aggregate_type" = "number" ] || { echo "record-eval-run: result file '$result_file' .scores.aggregate is missing or not a number (got type '${scores_aggregate_type:-<missing>}')" >&2; exit 1; }
+scores_aggregate_type="$(jq -r '.scores.aggregate | type' "$result_file" 2>/dev/null || printf '%s\n' "")"
+[ "$scores_aggregate_type" = "number" ] || { printf '%s\n' "record-eval-run: result file '$result_file' .scores.aggregate is missing or not a number (got type '${scores_aggregate_type:-<missing>}')" >&2; exit 1; }
 
 # scores.n_cases: REQUIRED number.
-scores_n_cases_type="$(jq -r '.scores.n_cases | type' "$result_file" 2>/dev/null || echo "")"
-[ "$scores_n_cases_type" = "number" ] || { echo "record-eval-run: result file '$result_file' .scores.n_cases is missing or not a number (got type '${scores_n_cases_type:-<missing>}')" >&2; exit 1; }
+scores_n_cases_type="$(jq -r '.scores.n_cases | type' "$result_file" 2>/dev/null || printf '%s\n' "")"
+[ "$scores_n_cases_type" = "number" ] || { printf '%s\n' "record-eval-run: result file '$result_file' .scores.n_cases is missing or not a number (got type '${scores_n_cases_type:-<missing>}')" >&2; exit 1; }
 
 # pass: REQUIRED real boolean.
-pass_type="$(jq -r '.pass | type' "$result_file" 2>/dev/null || echo "")"
-[ "$pass_type" = "boolean" ] || { echo "record-eval-run: result file '$result_file' .pass is missing or not a boolean (got type '${pass_type:-<missing>}')" >&2; exit 1; }
+pass_type="$(jq -r '.pass | type' "$result_file" 2>/dev/null || printf '%s\n' "")"
+[ "$pass_type" = "boolean" ] || { printf '%s\n' "record-eval-run: result file '$result_file' .pass is missing or not a boolean (got type '${pass_type:-<missing>}')" >&2; exit 1; }
 
 # run_id: from --run-id if given, else deterministic-ish from epoch + short agent hash.
 if [ -n "$run_id_arg" ]; then
@@ -71,7 +71,7 @@ else
   run_id="run_$(date +%s)_${agent_hash}"
 fi
 
-ts="$(date -u +%FT%TZ)"
+ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # Ledger file: <agent>.eval-run-log.jsonl (filename derived from the agent id, by contract §2).
 ledger="${agent}.eval-run-log.jsonl"
@@ -100,7 +100,7 @@ reliability_json="$(jq -c 'if has("reliability") then {reliability} else {} end'
 # tr -d '\r' guards a native-Windows jq's CRLF output.
 pass_json="$(jq -r '.pass' "$result_file")"
 
-jq -nc \
+row="$(jq -nc \
   --arg schema "$schema" \
   --arg run_id "$run_id" \
   --arg ts "$ts" \
@@ -114,5 +114,5 @@ jq -nc \
   --argjson reliability "$reliability_json" \
   '{schema:$schema, run_id:$run_id, ts:$ts, agent:$agent, prompt_version:$prompt_version,
     eval_spec:{id:$eval_spec_id, version:$eval_spec_version},
-    scores:$scores, pass:$pass} + $pillars + $reliability' \
-  | tr -d '\r' >> "$ledger"
+    scores:$scores, pass:$pass} + $pillars + $reliability')"
+{ printf '%s\n' "$row" | tr -d '\r' || exit $?; } >> "$ledger" || exit 1

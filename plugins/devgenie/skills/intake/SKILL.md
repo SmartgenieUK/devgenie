@@ -11,7 +11,7 @@ You are running **/devgenie:intake** — the Tier-1 front door that finds out wh
 
 1. **Greet + tier.** Call `get_entitlements` (the bundled `devgenie-core` MCP server) and tell the user, in one line, their plan and build scope. If the server is unreachable, stop and say so — DevGenie is online-only.
 
-2. **Presence gate.** Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" intake`. If it exits non-zero, stop and show its message — the fix is to add the brief or discovery notes.
+2. **Presence gate.** Run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" intake`. If it exits non-zero, stop and show its message — the fix is to add the brief or discovery notes.
 
 3. **Fetch the server-held intake prompt.** Call **`get_intake_prompt`** with `{ project_name }` (the current project or repo name). Do **not** pass `scope`. If it returns a structured error envelope (`AUTH_INVALID`, `RATE_LIMITED`, `CORE_UNREACHABLE`, …), surface it plainly and stop — never hand-roll a verdict. The response carries `files[]` beside the prompt: the two intake scripts (the marker writer and the VERIFICATION check), each `{ path, content }`. Keep them. Write each entry exactly as returned, with the Write tool, replacing any older copy at that path (only this release's writer can record a signed result). Never retype a body the server sent.
 

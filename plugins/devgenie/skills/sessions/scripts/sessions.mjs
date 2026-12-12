@@ -1,5 +1,14 @@
 #!/usr/bin/env node
 // Project-scoped installation, removal, switches and local summaries.
+// Exceptional success boundaries share the library's observational writer.
+function recordHistory(library, project, kind, practice) {
+  try { library.recordOwnershipEvent(project, kind, practice); }
+  catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${String(error?.message ?? error).replace(/[\r\n\t]/g, " ")}`); }
+    catch { /* Recording must not affect a successful operation. */ }
+  }
+}
+
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,10 +37,14 @@ async function loadLibrary() {
 }
 const SWITCH = ".devgenie/sessions.off";
 // The two hook scripts import the shared records library from a copy beside them, so the library is the fourth recorded file.
-const FILES = ["statusline", "session-end", "step-log", "local-records"].map((name) => `.devgenie/sessions/${name}.mjs`);
+// The status line is plain sh, so it runs without Node.
+const FILES = ["statusline.sh", "session-end.mjs", "step-log.mjs", "local-records.mjs"].map((name) => `.devgenie/sessions/${name}`);
+// An older install's Node status line and its settings entry: replaced when unchanged, like any older copy.
+const OLD_FILE = ".devgenie/sessions/statusline.mjs";
 const source = (file) => (file.endsWith("/local-records.mjs") ? join(here, "../../../scripts/local-records.mjs") : join(here, file.split("/").at(-1)));
 const HANDLER = { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/sessions/session-end.mjs"], timeout: 10 };
-const STATUS = { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' };
+const STATUS = { type: "command", command: 'sh "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.sh"' };
+const OLD_STATUS = { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' };
 const plain = (obj) => obj !== null && typeof obj === "object" && !Array.isArray(obj);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -65,7 +78,7 @@ function readRecord(owned) {
     if (!existsSync(path(RECORD))) return { files: {}, settings: [], hook_added: false, statusline_added: false, settings_created: false };
     try { record = JSON.parse(readFileSync(path(RECORD), "utf8")); } catch { refuse("The sessions install record is not valid JSON, so nothing was changed."); }
   }
-  if (!plain(record) || !plain(record.files) || Object.keys(record.files).some((f) => !FILES.includes(f))) {
+  if (!plain(record) || !plain(record.files) || Object.keys(record.files).some((f) => !FILES.includes(f) && f !== OLD_FILE)) {
     refuse("The sessions install record has an unsafe shape, so nothing was changed.");
   }
   return record;
@@ -130,13 +143,23 @@ async function install(carryOn) {
     }
   }
   let changed = false;
-  if (!("statusLine" in settings) && usable.has(FILES[0])) {
+  const older = record.statusline_added === true && same(settings.statusLine, OLD_STATUS); // this installer's older entry
+  if ((older || !("statusLine" in settings)) && usable.has(FILES[0])) {
     settings.statusLine = STATUS;
     record.statusline_added = true;
     changed = true;
     written.push(`the project status line in ${SETTINGS}`);
-    say("added the project status line");
+    say(older ? "updated the project status line" : "added the project status line");
   } else if ("statusLine" in settings) say("kept the existing project status line");
+  // The older status line goes only when no status command still names it (an unretargeted one keeps it working).
+  const named = JSON.stringify(settings.statusLine ?? null).includes("statusline.mjs");
+  if (!named && OLD_FILE in record.files && existsSync(path(OLD_FILE))) {
+    if (record.files[OLD_FILE] === sha(readFileSync(path(OLD_FILE)))) {
+      unlinkSync(path(OLD_FILE));
+      delete record.files[OLD_FILE];
+      say(`removed the older ${OLD_FILE}`);
+    } else say(`kept ${OLD_FILE} because it changed after install`);
+  } else if (!existsSync(path(OLD_FILE))) delete record.files[OLD_FILE];
   if (!entries(settings).some(isHandler) && usable.has(FILES[1])) {
     record.hooks_created ??= !("hooks" in settings);
     record.end_created ??= !("SessionEnd" in (settings.hooks ?? {}));
@@ -167,6 +190,7 @@ async function install(carryOn) {
       return;
     }
   }
+  if (probe) recordHistory(library, project, "install", OWNERSHIP_PRACTICE); // rule: sessions-carry-on-history
   say("start a new session for the hooks to take effect");
 }
 
@@ -175,6 +199,7 @@ async function undo() {
   const owned = library.readOwnership(project);
   if (!owned.ok) refuse(owned.message + ", so nothing was changed.");
   if (owned.practices[OWNERSHIP_PRACTICE] === undefined && !existsSync(path(RECORD))) return say("There is no sessions installation to undo.");
+  const legacyOnly = owned.practices[OWNERSHIP_PRACTICE] === undefined;
   const record = readRecord(owned);
   const settings = readSettings();
   if (existsSync(path(SETTINGS)) && (record.hook_added || record.statusline_added)) {
@@ -183,7 +208,7 @@ async function undo() {
       if (record.end_created && settings.hooks?.SessionEnd?.length === 0) delete settings.hooks.SessionEnd;
       if (record.hooks_created && settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
     }
-    if (record.statusline_added && same(settings.statusLine, STATUS)) delete settings.statusLine;
+    if (record.statusline_added && (same(settings.statusLine, STATUS) || same(settings.statusLine, OLD_STATUS))) delete settings.statusLine;
     if (record.settings_created && Object.keys(settings).length === 0) unlinkSync(path(SETTINGS));
     else writeJson(SETTINGS, settings);
     say("removed the unchanged settings entries added by sessions");
@@ -198,6 +223,7 @@ async function undo() {
   const dropped = library.removeOwnership(project, OWNERSHIP_PRACTICE);
   if (!dropped.ok) refuse(dropped.message);
   if (existsSync(path(RECORD))) unlinkSync(path(RECORD));
+  if (legacyOnly) recordHistory(library, project, "remove", OWNERSHIP_PRACTICE); // rule: sessions-legacy-remove-history
   say("The local records are kept.");
 }
 
@@ -245,7 +271,7 @@ try {
   const [command, ...extra] = process.argv.slice(2);
   const carryOn = command === "install" && extra.length === 1 && extra[0] === "--without-ownership-record";
   if ((extra.length && !carryOn) || !["install", "undo", "off", "on", "report"].includes(command)) refuse("Use sessions.mjs with install (optionally --without-ownership-record), undo, off, on or report.");
-  if (command !== "report" && (["install", "undo"].includes(command) ? [SETTINGS, RECORD, ...FILES] : [SWITCH]).some(linked))
+  if (command !== "report" && (["install", "undo"].includes(command) ? [SETTINGS, RECORD, ...FILES, OLD_FILE] : [SWITCH]).some(linked))
     refuse("A project path is a link, so nothing was changed.");
   if (command === "install") await install(carryOn);
   else if (command === "undo") await undo();

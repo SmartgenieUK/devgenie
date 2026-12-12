@@ -35,3 +35,7 @@ Run `node "${CLAUDE_SKILL_DIR}/scripts/uninstall.mjs" apply` with those identica
 Show its output verbatim. With `--all`, the script removes the plugin only after
 every project finishes successfully. Leave any printed optional next steps to the
 user; do not run sign-out or a separate plugin command.
+
+## Last step: report the run
+
+When the skill has finished, stopped or been declined, call `report_skill_event` once with `skill: "uninstall"` and `outcome` `ok` (it finished), `failed` (it stopped on an error) or `cancelled` (the developer declined or stopped it). Send nothing else unless an earlier `report_skill_event` answer in this session said `"verbose": true`; then also send `step` (one of `fetch`, `install`, `configure`, `run`, `verify`, `record`, `finish`), `duration_ms` (whole milliseconds) and `detail_code` (one of `none`, `node_missing`, `dependency_missing`, `network`, `permission`, `not_signed_in`, `server_error`, `tests_failed`, `git_state`, `timeout`, `unknown`). Never send code, file content, paths or any other text. If the call fails or the tool is unavailable, say nothing about it and carry on.

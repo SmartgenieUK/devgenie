@@ -11,6 +11,15 @@
 // The project is $CLAUDE_PROJECT_DIR, else the current directory. Everything is project-scoped: nothing is written
 // to the plugin, to user settings or outside the project. Exit 0 on success, 1 with one plain message on a refusal, 3 when the
 // ownership record (.devgenie/ownership.json, where install records what it added) cannot be written and the developer must choose.
+// Exceptional success boundaries share the library's observational writer.
+function recordHistory(library, project, kind, practice) {
+  try { library.recordOwnershipEvent(project, kind, practice); }
+  catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${String(error?.message ?? error).replace(/[\r\n\t]/g, " ")}`); }
+    catch { /* Recording must not affect a successful operation. */ }
+  }
+}
+
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync, rmSync, statSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -36,7 +45,8 @@ const warning = (cause) => [
 
 // The two settings entries. The ledger entry is added only when the project has no ledger hook of its own.
 const POINTER_CMD = 'node "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-pointer.mjs"';
-const LEDGER_CMD = 'bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/record-tokens.sh"';
+const LEDGER_CMD = 'sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/record-tokens.sh"';
+const OLD_LEDGER_CMD = 'bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/record-tokens.sh"';
 
 const proj = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const path = (...p) => join(proj, ...p);
@@ -164,6 +174,16 @@ async function install(kitDir, carryOn) {
     }
   }
 
+  // Retarget only our exact recorded older entry, paired with the skill's current hook after refresh.
+  // A developer-edited hook keeps its older command and undo record; a foreign command is never adopted.
+  const ownedOldLedger = (prior.settings ?? []).some((s) => s.event === "SessionEnd" && s.command === OLD_LEDGER_CMD);
+  let migratedLedger = false;
+  if (!conflicts.has("record-tokens.sh") && ownedOldLedger) {
+    for (const h of entriesOf(settings, "SessionEnd")) {
+      if (h.command === OLD_LEDGER_CMD) { h.command = LEDGER_CMD; migratedLedger = true; }
+    }
+  }
+
   // 3. The settings entries.
   const wire = (event, command, timeout) => {
     if (entriesOf(settings, event).some((h) => h.command === command)) {
@@ -184,10 +204,6 @@ async function install(kitDir, carryOn) {
     done.push(".claude/settings.json: no session-end entry was added, because a different record-tokens.sh is in the way (an older ledger hook files an absent pointer as 'unattributed' and does not refresh the report until the next session starts). The session-start check is unaffected.");
   } else if (entriesOf(settings, "SessionEnd").some((h) => (/record-tokens/.test(typeof h.command === "string" ? h.command : "") || ledgerArgs(h.args)) && h.command !== LEDGER_CMD)) {
     done.push(".claude/settings.json: a ledger hook is already wired, so none was added (an older one files an absent pointer as 'unattributed' and does not refresh the report until the next session starts)");
-    if ((prior.settings ?? []).some((s) => s.event === "SessionEnd" && s.command === LEDGER_CMD) &&
-      entriesOf(settings, "SessionEnd").some((h) => h.command === LEDGER_CMD)) {
-      manifest.settings.push({ event: "SessionEnd", command: LEDGER_CMD });
-    }
   } else {
     wire("SessionEnd", LEDGER_CMD, 30);
     if (conflicts.has("task-report.mjs")) {
@@ -195,8 +211,18 @@ async function install(kitDir, carryOn) {
     }
   }
 
-  if (spawnSync("bash", ["-c", "command -v jq"], { stdio: "ignore" }).status !== 0) {
-    done.push("warning: bash with jq was not found, so the ledger hook writes nothing until both are installed (the session-start check and the report work without them)");
+  // Keep ownership of an unchanged entry even when its hook was edited or another ledger blocks wiring.
+  for (const command of [LEDGER_CMD, OLD_LEDGER_CMD]) {
+    const recorded = (prior.settings ?? []).some((s) => s.event === "SessionEnd" && s.command === command) ||
+      (migratedLedger && command === LEDGER_CMD);
+    if (recorded && entriesOf(settings, "SessionEnd").some((h) => h.command === command) &&
+      !manifest.settings.some((s) => s.event === "SessionEnd" && s.command === command)) {
+      manifest.settings.push({ event: "SessionEnd", command });
+    }
+  }
+
+  if (spawnSync("sh", ["-c", "command -v jq"], { stdio: "ignore" }).status !== 0) {
+    done.push("warning: jq was not found, so the ledger hook writes nothing until it is installed (the session-start check and the report work without it)");
   }
   mkdirSync(path(".claude"), { recursive: true });
   writeFileSync(path(".claude", "settings.json"), JSON.stringify(settings, null, 2) + "\n");
@@ -225,12 +251,14 @@ async function install(kitDir, carryOn) {
     done.push("Installed without an ownership record. /devgenie:uninstall will not remove these:");
     for (const item of written) done.push(`  ${item}`);
   }
+  if (probe) recordHistory(library, proj, "install", "task"); // rule: task-carry-on-history
   done.forEach((l) => say(l));
   say("The hooks start working in your next session. To undo all of this: node task.mjs uninstall");
 }
 
 async function uninstall() {
   const library = await loadLibrary();
+  const owned = library.readOwnership(proj);
   const m = loadRecord(library, true);
   if (m === null) return say("Nothing to undo: no install is recorded for this project.");
   function preflightHookUndo(record) {
@@ -275,6 +303,7 @@ async function uninstall() {
   if (!dropped.ok) refuse(dropped.message);
   rmSync(MANIFEST(), { force: true });
   rmSync(path(".devgenie", "task-pointer.off"), { force: true });
+  if (!Object.hasOwn(owned.practices, "task")) recordHistory(library, proj, "remove", "task"); // rule: task-legacy-remove-history
   say("Left in place: metrics/token-ledger.jsonl and .devgenie/tasks.jsonl (your records).");
 }
 
