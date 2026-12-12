@@ -19,15 +19,15 @@ sh "${CLAUDE_PLUGIN_ROOT}/skills/setup/setup.sh"
 Show its output verbatim, then act on the named state — do **not** paper over it. The output ends with how to sign in: Claude Code signs you in to DevGenie itself, through `/mcp`.
 
 - **`version-too-old` / `version-unknown`** — stop. Tell the user to update Claude Code to **≥ v2.1.154** and re-run `/devgenie:setup`. Never assume the version is fine.
-- **`missing-deps`** — stop. The named tool(s) were not found in checked locations; the output prints Node’s install route when needed. The user follows the guidance, then re-runs `/devgenie:setup`.
-- **`needs-restart`** — stop. The tool is installed but not visible to **this** session (a stale PATH). Tell the user to **restart Claude Code** and re-run — **do not** tell them to reinstall.
+- **`missing-deps`** — show the practice limitations and install guidance, then continue to Step 2. The named tool(s) were not found in checked locations; the output prints Node’s install route when needed. Keep those limitations visible; do not call the environment ready.
+- **`needs-restart`** — show the practice limitations and restart guidance, then continue to Step 2. The tool is installed but not visible to **this** session (a stale PATH). Tell the user to **restart Claude Code** and re-run — **do not** tell them to reinstall. Keep those limitations visible; do not call the environment ready.
 - **`ready`** — the environment is good; continue to Step 2.
 
 ## Step 2 — Confirm you are signed in
 
-Only on `ready`. Call the **`get_entitlements`** MCP tool once (it takes no credential argument — identity is resolved server-side from the sign-in).
+Only on `ready`, `missing-deps` or `needs-restart`. Call the **`get_entitlements`** MCP tool once (it takes no credential argument — identity is resolved server-side from the sign-in).
 
-- **On success** — if the result's `deferred_notice` is not empty, show it to the user exactly as written (the server names the plan and what it includes); otherwise say "DevGenie is ready — you're on the **<tier>** plan." Never name a plan the server did not name. Then give the next step: run `/devgenie:new` in the folder for your project. Onboarding is done.
+- **On success** — on `ready`, if the result's `deferred_notice` is not empty, show it to the user exactly as written (the server names the plan and what it includes); otherwise say "DevGenie is ready — you're on the **<tier>** plan." Never name a plan the server did not name. Then give the next step: run `/devgenie:new` in the folder for your project. Onboarding is done. On `missing-deps` or `needs-restart`, show the server's notice/tier without claiming environment readiness, retain the practice limitations, and say `/devgenie:new` is the next step after its node/jq/openssl requirements are met. Never invoke it. **Update notice (every success):** If the result's `latest_plugin_version` is three numbers separated by dots (for example `0.3.27`), run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/session-logo.sh" <that version>` and show the one line it prints exactly as written; it prints nothing when this plugin is already that version or newer, and then say nothing about updates. Skip this when the field is null or missing.
 - **On `AUTH_INVALID`, or when the `get_entitlements` tool is not available (in `/mcp` DevGenie shows "Needs authentication" or failed to connect)** — you are not signed in. Deliver this owned message; do **not** echo the raw error envelope:
 
   > Sign in to DevGenie from Claude Code: run `/mcp`, choose `plugin:devgenie:devgenie-core`, then **Authenticate**. Your browser opens; sign in with your DevGenie account (Google or email). Claude Code keeps and refreshes the sign-in, so there is nothing to copy or paste. Then re-run `/devgenie:setup`. If DevGenie still does not connect, accept Claude Code's trust prompt for this folder and try again. No account yet? Create one at https://devgenie.smartgenie.co.uk/portal.

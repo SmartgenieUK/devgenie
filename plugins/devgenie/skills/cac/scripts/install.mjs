@@ -4,6 +4,15 @@
 // Usage: node install.mjs --kit <dir> [--no-hook] [--without-ownership-record] | --undo | --check-paths <path>...
 // What it installed is recorded in the project's one ownership record (.devgenie/ownership.json) through the shared library; an older .devgenie/cac.install.json is still read.
 // Besides the handed kit it installs the plugin's shared records library as .devgenie/cac-local-records.mjs, the checker's history writer.
+// Exceptional success boundaries share the library's observational writer.
+function recordHistory(library, project, kind, practice) {
+  try { library.recordOwnershipEvent(project, kind, practice); }
+  catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${String(error?.message ?? error).replace(/[\r\n\t]/g, " ")}`); }
+    catch { /* Recording must not affect a successful operation. */ }
+  }
+}
+
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
@@ -309,6 +318,7 @@ async function main() {
     if (!dropped.ok) die(dropped.message);
     if (existsSync(RECORD)) rmSync(RECORD);
     pruneOwned(record.directories);
+    if (!Object.hasOwn(found.practices, OWNERSHIP_PRACTICE)) recordHistory(records, project, "remove", OWNERSHIP_PRACTICE); // rule: cac-legacy-remove-history
     say("Undone. The history (.devgenie/events.jsonl, and any older .devgenie/admissions.jsonl) and developer edits are kept.");
     return;
   }
@@ -453,6 +463,7 @@ async function main() {
     }
   }
   if (cleanIncoming) rmSync(INCOMING, { recursive: true });
+  if (probe) recordHistory(records, project, "install", OWNERSHIP_PRACTICE); // rule: cac-carry-on-history
 
   say('Run the check with: node .devgenie/cac-check.mjs --message "<text>"');
   if (wantHook) say("The hook governs only Claude's Bash commits in this project; terminal and IDE commits are outside its scope. It takes effect in a new Claude Code session.");

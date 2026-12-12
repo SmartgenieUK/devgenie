@@ -5,14 +5,15 @@
 // and records each completed run: one closed-envelope event in the project's shared history .devgenie/events.jsonl, written through
 // the records library the installer copies beside this file as .devgenie/local-records.mjs, and the latest run in
 // .devgenie/test-receipt.json. Neither holds the command's output or the command itself. It is a plain runner: it knows nothing about any test framework
-// beyond reading a summary line for the counts. A run killed before it ends leaves no row.
+// beyond reading a summary line for the counts. A run killed before it ends leaves no row. Each history row also carries the commit the run was
+// made on and the tests run: "all", or the test names or paths given after the gate, which are passed on to the command.
 //
 // Exit codes: the command's own; 1 when the command ended by a signal or could not start; 2 when the gate is not configured
-// or a project path is unsafe (nothing ran, no history or receipt; unsafe-path refusal writes no hook result either);
+// or a project path is unsafe, or a test name holds anything but a plain name (nothing ran, no history or receipt; unsafe-path refusal writes no hook result either);
 // 3 when the command passed but the receipt could not be written. A history that cannot be written never changes the exit
 // code: the gate prints a plain message on every such run and exits as the command did. A safe unconfigured gate may tell
 // the hook { ran: false }; the hook allows that. Unsafe refusal leaves no result and the hook blocks the commit.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, renameSync as renameOnce, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -91,6 +92,24 @@ try {
 }
 if (typeof command !== "string" || command.trim() === "") notConfigured("test-gate.json has no test command");
 
+// The tests to run: "all", or the names or paths given after the gate, appended to the command. Each must be a plain word, so no shell
+// (sh or cmd) reads it as anything else, and together they fit the history's 256-character field.
+const selection = process.argv.slice(2);
+const tests = selection.length === 0 ? "all" : selection.join(" ");
+if (selection.some((s) => !/^[A-Za-z0-9_./:@+=,-]+$/.test(s)) || tests.length > 256) { // rule: plain-selection
+  console.error("The test gate takes test names or paths made only of letters, digits and . / _ - : @ + = , (forward slashes, at most 256 characters in all); nothing was run.");
+  process.exit(2);
+}
+if (selection.length > 0) command = `${command} ${tests}`;
+
+/** The commit the run is made on: HEAD's full id, or "" outside a repository or before the first commit. */
+function headCommit() {
+  const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000 });
+  const id = r.status === 0 ? r.stdout.trim() : "";
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) ? id : ""; // rule: head-commit
+}
+const commit = headCommit();
+
 // The records library sits beside this file once the installer has copied it; without it the command still runs and every run says so.
 let record = null;
 let recordProblem = null;
@@ -135,7 +154,7 @@ function finish(exitCode) {
   const ts = new Date().toISOString();
   const duration_ms = Date.now() - started;
   let reportFailed = false;
-  const history = record === null ? { ok: false, message: recordProblem } : record(root, { component: "test_runner", kind: "run", data: { ok, passed: counts.passed, failed: counts.failed, duration_ms } }); // rule: history-write
+  const history = record === null ? { ok: false, message: recordProblem } : record(root, { component: "test_runner", kind: "run", eventVersion: 2, data: { ok, passed: counts.passed, failed: counts.failed, duration_ms, commit, tests } }); // rule: history-write
   if (!history.ok) console.error(`The test gate could not record this run in the history: ${history.message}`); // rule: history-message
   try {
     const tmp = join(dir, `test-receipt.json.tmp-${process.pid}`);

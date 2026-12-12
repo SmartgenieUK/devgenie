@@ -1,8 +1,26 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.27
+
+- **New: `/devgenie:dashboard` generates a local HTML snapshot** of recorded events, source health and recorded ownership, with counts and expandable details. Requires Node; open the printed file path in your browser.
+
+- **Changed: practice installs and removals record local history.** Undo keeps it; whole-project uninstall removes it, including history created during removal. A recording failure says why and leaves the operation successful.
+
+- **Changed: `/devgenie:coarch` records its install for undo and uninstall.** The fetched input is consumed after success; undo removes unchanged starters through ownership and keeps edited starters and briefs. If ownership cannot be written, you choose to fix and retry, carry on without recording ownership, or quit.
+
+- **New: `/devgenie:help` lists every DevGenie command.** It prints each command with a one-line description, in the groups the website uses, marks the commands that need Pro and, on Lite, says where to choose Pro. The list comes from the DevGenie service, so it stays current without a plugin update, and the command runs no script, so it works without Node (CR-264).
+- CR-265 band 3: marker, intake, token and commit hooks and the eval log run in POSIX sh with jq; task installs migrate owned unchanged hooks safely.
+- **Changed: `/devgenie:test` records which commit and which tests each run was on, and reminds Claude to work test first.** Each run's line in `.devgenie/events.jsonl` now carries the commit and the tests run (`all`, or the test files or names you give after `node .devgenie/test-gate.mjs`). When the tests pass but no failing run was recorded since the last commit, the commit hook lets the commit through and tells Claude to write the failing test first; it never blocks for this (CR-240). Run `/devgenie:test` again in a project to update its gate and hook.
+- **Changed: more of DevGenie runs without Node or jq.** The step-ledger writer, the gate guard and the `/devgenie:sessions` status line are plain shell scripts (CR-265 band 2). Run `/devgenie:sessions` again in a project to replace an unchanged older status line; the guard's signed-receipt checks still need jq, openssl and base64.
+- **New: DevGenie tells you an update is waiting even when Claude Code has not refreshed its plugin list.** `/devgenie:setup` and `/devgenie:account` now get the newest DevGenie release from the DevGenie service and add "update available: run /devgenie:update" when yours is older. The session logo still shows your installed version, and nothing is fetched at session start.
+- **Changed: twelve DevGenie commands tell the DevGenie service how each run ended.** When `/devgenie:cac`, `close`, `coarch`, `compactorclear`, `evidence`, `executor`, `raise`, `sessions`, `task`, `test`, `uninstall` or `update` finishes, it sends the command's name and whether it finished, failed or was cancelled. Only when detailed reporting is switched on for your account does it also send the step it reached, how long it took and a short reason code. No code, file content or paths are sent (CR-261).
+- **Unchanged: signing up.** Any email works; the company name and LinkedIn URL on your account page are optional.
+
 ## 0.3.26
 
+- CR-265 band 1: update uses Claude CLI/Read without Node; setup explains dependencies per practice and still checks the account; close and compactorclear finish without Node and disclose skipped recording; retired agent scripts use the server route.
 - **Changed: DevGenie starts without Node.** The session logo and the first step of `/devgenie:setup` now run as plain shell scripts, so a machine without Node shows the logo with no hook error, and setup says Node is missing and how to install it (the installer from https://nodejs.org, or `brew install node` on macOS). Other DevGenie commands still need Node for now.
+- **Changed: `/devgenie:raise` records its install for uninstall.** The fetched kit input is removed after success; `/devgenie:uninstall` removes unchanged kit files and keeps your records. If ownership cannot be written, you choose to fix and retry, carry on without recording ownership, or quit.
 - **Unchanged: signing up.** Any email works; the company name and LinkedIn URL on your account page are optional.
 
 ## 0.3.25

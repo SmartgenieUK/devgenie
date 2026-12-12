@@ -1,12 +1,31 @@
 #!/usr/bin/env node
 // kit-install.mjs - plumbing for a DevGenie starter-kit practice. It only does what it is handed:
-//   install <kit.json>                 write the kit's files, as given, under .devgenie/kit/ (and nowhere else)
+//   install <kit.json> [--without-ownership-record] write the kit's files, as given, under .devgenie/kit/ (and nowhere else)
 //   guard-on  [--script <path>]        opt in: run the installed script as a Claude Code PreToolUse hook in this project
 //   guard-off [--script <path>]        undo guard-on
 // Run it from the project root. Node 18 or later, no dependencies, the same on Windows, macOS and Linux.
-// Exit codes: 0 done, 1 refused (nothing changed), 2 used wrongly.
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+// Exit codes: 0 done, 1 refused or input cleanup failed, 2 used wrongly, 3 ownership-write choice/failure.
+// Exceptional success boundaries share the library's observational writer.
+function recordHistory(library, project, kind, practice) {
+  try { library.recordOwnershipEvent(project, kind, practice); }
+  catch (error) {
+    try { console.error(`DevGenie could not record the ownership event: ${String(error?.message ?? error).replace(/[\r\n\t]/g, " ")}`); }
+    catch { /* Recording must not affect a successful operation. */ }
+  }
+}
+
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve, isAbsolute, sep } from "node:path";
+
+const warning = (cause) => [
+  `DevGenie could not write its ownership record (${cause}).`,
+  "/devgenie:uninstall will NOT be able to remove what this install adds unless that is fixed.",
+  "Ask the developer which of three things to do, and do nothing until they answer:",
+  "  1. Fix the cause, then run this command again.",
+  "  2. Carry on without fixing it: run this command again with --without-ownership-record. Uninstall will then leave what it installs.",
+  "  3. Quit: stop here.",
+].join("\n");
+const warnOwnership = (cause) => console.error(warning(cause));
 
 const KIT_ROOT = ".devgenie/kit/";
 const DEFAULT_SCRIPT = ".devgenie/kit/raise/records.mjs";
@@ -49,7 +68,16 @@ const refusePath = (p) => {
   return 1;
 };
 
-async function install(file) {
+async function install(file, withoutOwnership) {
+  const project = process.cwd();
+  let library;
+  try {
+    library = await import(new URL("../../../scripts/local-records.mjs", import.meta.url));
+    if (typeof library.ownershipWritable !== "function" || typeof library.writeOwnership !== "function") throw new Error("required ownership functions are missing");
+  } catch (error) {
+    console.error(`refused: cannot load the ownership records library (${error.message}); nothing was written`);
+    return 1;
+  }
   let kit;
   try { kit = JSON.parse(readFileSync(file, "utf8")); } catch (e) { console.error(`cannot read ${file} as JSON: ${e.message}`); return 2; }
   const served = Array.isArray(kit?.files) ? kit.files : [];
@@ -59,18 +87,57 @@ async function install(file) {
   if (files.length === 0) { console.error("the kit holds no files; nothing was written"); return 1; }
   const bad = files.find((f) => !safeKitPath(f?.path) || typeof f?.body !== "string");
   if (bad) { console.error(`refused: the path ${JSON.stringify(bad?.path)} is not a file under ${KIT_ROOT}; nothing was written`); return 1; }
+  if (existsSync(".devgenie") && !lstatSync(".devgenie").isDirectory() && !lstatSync(".devgenie").isSymbolicLink()) {
+    console.error("refused: .devgenie is not a directory; nothing was written");
+    return 1;
+  }
   const linked = files.find((f) => escapesKitRoot(f.path));
   if (linked) return refusePath(linked.path);
+  const probe = library.ownershipWritable(project);
+  if (probe) {
+    warnOwnership(probe.message);
+    if (!withoutOwnership) return 3;
+  }
   try {
     const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
     await recordProject(process.cwd());
   } catch {}
+  const written = [];
   for (const f of files) {
     mkdirSync(dirname(f.path), { recursive: true });
     writeFileSync(f.path, f.body.replace(/\r\n/g, "\n"));
+    written.push(f.path);
     console.log(`wrote ${f.path}`);
   }
-  console.log("to undo: run guard-off first if the guard is on, then delete .devgenie/kit/raise/; docs/records/ is kept.");
+  if (!probe) {
+    const saved = library.writeOwnership(project, "raise", kit);
+    if (!saved.ok) {
+      warnOwnership(saved.message);
+      console.error("This run had already written:");
+      for (const item of written) console.error(`  ${item}`);
+      return 3;
+    }
+  }
+  // Consume only this project's fetched input, after the install has completed.
+  if (resolve(file) === resolve(project, ".devgenie/kit-raise.json")) {
+    // The folder the file system reaches (native realpath: the JS one folds ".." before links) must be the project's own .devgenie.
+    const real = (p) => { try { return realpathSync.native(p); } catch { return null; } };
+    const staged = resolve(project, ".devgenie/kit-raise.json"), own = real(dirname(staged));
+    try { if (own && real(dirname(file)) === own) rmSync(staged); } catch (error) {
+      console.error(`cannot remove the fetched kit input ${file}: ${error.message}`);
+      console.error("This run had already written:");
+      for (const item of written) console.error(`  ${item}`);
+      return 1;
+    }
+  }
+  if (probe) {
+    recordHistory(library, project, "install", "raise"); // rule: raise-carry-on-history
+    console.log("Installed without an ownership record. /devgenie:uninstall will not remove these:");
+    for (const item of written) console.log(`  ${item}`);
+    console.log("to undo: run guard-off first if the guard is on, then delete .devgenie/kit/raise/; docs/records/ is kept.");
+  } else {
+    console.log("to undo: run /devgenie:uninstall to remove the recorded install (it runs guard-off first if the guard is on); docs/records/ is kept.");
+  }
   return 0;
 }
 
@@ -132,11 +199,18 @@ function guardOff(script) {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-const at = args.indexOf("--script");
-const script = at >= 0 && args[at + 1] ? args[at + 1] : DEFAULT_SCRIPT;
+const usage = () => console.error("usage: kit-install.mjs install <kit.json> [--without-ownership-record] | guard-on [--script <path>] | guard-off [--script <path>]");
 let code = 2;
-if (cmd === "install" && args[0]) code = await install(args[0]);
-else if (cmd === "guard-on") code = guardOn(script);
-else if (cmd === "guard-off") code = guardOff(script);
-else console.error("usage: kit-install.mjs install <kit.json> | guard-on [--script <path>] | guard-off [--script <path>]");
+if (cmd === "install") {
+  const positionals = args.filter((arg) => arg !== "--without-ownership-record");
+  const flags = args.filter((arg) => arg === "--without-ownership-record");
+  if (positionals.length !== 1 || positionals[0].startsWith("-") || flags.length > 1) usage();
+  else code = await install(positionals[0], flags.length === 1);
+} else if (cmd === "guard-on" || cmd === "guard-off") {
+  if (args.length !== 0 && !(args.length === 2 && args[0] === "--script" && args[1] && !args[1].startsWith("-"))) usage();
+  else {
+    const script = args[1] ?? DEFAULT_SCRIPT;
+    code = cmd === "guard-on" ? guardOn(script) : guardOff(script);
+  }
+} else usage();
 process.exitCode = code;

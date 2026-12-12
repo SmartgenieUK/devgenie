@@ -32,6 +32,10 @@ export const MAX_BYTES = 8192;
 // "number" (a finite number), "boolean" (true or false) or "number-or-null" (a finite number, or null when none was read).
 // A producer adds its own entry, with its own exclusions: no code, prompts, file contents, transcripts, command output or credentials.
 export const KINDS = {
+  ownership: {
+    install: { 1: { practice: ["sessions", "cac", "test", "task", "raise", "coarch"] } },
+    remove: { 1: { practice: ["sessions", "cac", "test", "task", "raise", "coarch"] } },
+  },
   compactor: { advice: { 1: { advice: ["COMPACT", "CLEAR"] } } },
   // Sessions and steps (CR-237 slice 2). A session event: the session id, the first and last transcript timestamps and the elapsed seconds.
   // A step event: the step and outcome words the practice supplied, the ACTIVE TASK slug and the project folder name.
@@ -43,7 +47,12 @@ export const KINDS = {
   // (null when Git was unavailable) and whether the task practice is installed.
   close: { close: { 1: { task: "string", finished: "boolean", uncommitted: "number-or-null", task_practice: "boolean" } } },
   // Test runs (CR-237 slice 3): whether the run passed, the counts read from a summary line (null when none was read) and the duration.
-  test_runner: { run: { 1: { ok: "boolean", passed: "number-or-null", failed: "number-or-null", duration_ms: "number" } } },
+  // Version 2 (CR-240 phase 2) adds the commit the run was made on ("" outside a repository or before the first commit) and the tests
+  // run: "all", or the test names or paths the gate was given. Never the command or its output.
+  test_runner: { run: {
+    1: { ok: "boolean", passed: "number-or-null", failed: "number-or-null", duration_ms: "number" },
+    2: { ok: "boolean", passed: "number-or-null", failed: "number-or-null", duration_ms: "number", commit: "string", tests: "string" },
+  } },
   // Change-admission refusals (CR-237 slice 4): the outcome (always refused), the reason code the decision returned, and the cited change ids as
   // one space-separated string (the table has no list rule, so the checker drops trailing whole ids until the string fits 256 characters).
   // Never the commit message, a path or a record's contents.
@@ -206,6 +215,20 @@ export function appendEvent(projectDir, event, options) {
   }
 }
 
+// Observational only: preserve the mutation's result even when recording fails.
+export function recordOwnershipEvent(projectDir, kind, practice) {
+  let result;
+  try { result = appendEvent(projectDir, { component: "ownership", kind, eventVersion: 1, data: { practice } }); }
+  catch (error) { result = fail("io-error", String(error?.message ?? error)); } // rule: ownership-catch-throw
+  if (!result.ok) { // rule: ownership-recording-failed
+    try {
+      const cause = String(result.message).replace(/[\r\n\t]/g, " ");
+      console.error(`DevGenie could not record the ownership event: ${cause}`); // rule: ownership-failure-visible
+    } catch { /* A diagnostic must not change the operation's outcome. */ }
+  }
+  return result;
+}
+
 function parseEvent(line) {
   if (Buffer.byteLength(line) + 1 > MAX_BYTES) return BAD;
   let o;
@@ -255,7 +278,7 @@ function scan(dir, dirReason, name, parseLine) {
   const lastNl = text.lastIndexOf("\n");
   const complete = text.slice(0, lastNl + 1); // rule: complete-lines-only
   health.incompleteTail = text.length > lastNl + 1;
-  const lines = complete.split("\n");
+  const lines = complete === "" ? [] : complete.split("\n"); // an empty complete prefix (no file bytes, or only an unfinished line) holds no line
   if (complete.endsWith("\n")) lines.pop();
   for (const line of lines) {
     const parsed = parseLine(line);
@@ -303,22 +326,30 @@ export function readEvents(projectDir) {
 export const OWNERSHIP_FILE = ".devgenie/ownership.json";
 const ownershipPaths = (projectDir) => ({ dir: path.join(projectDir, ".devgenie"), file: path.join(projectDir, ".devgenie", "ownership.json") });
 
-/** { ok: true, practices } (empty when the file is absent), or { ok: false, message } for a link, a non-regular or hard-linked file, or a malformed one. */
+/** { ok: true, practices } (empty when absent), or { ok: false, code, message }.
+ * Every result includes health: { state, reason }; state is missing, ok, malformed, unsupported-version or unreadable.
+ * Snapshot health has no JSONL tail semantics. Reads never write; existing caller fields and failure codes are retained. */
 export function readOwnership(projectDir) {
+  const unreadable = (code, message) => ({ ...fail(code, message), health: { state: "unreadable", reason: message } }); // rule: ownership-health-unreadable
+  const malformed = (message) => ({ ...fail("malformed", message), health: { state: "malformed", reason: message } });
   try {
     const { dir, file } = ownershipPaths(projectDir);
     const dst = lstatOrNull(dir);
     const dirReason = dst ? unsafe(dst, true) : null;
-    if (dirReason) return fail("unsafe-path", `${dir} ${dirReason}`);
+    if (dirReason) return unreadable("unsafe-path", `${dir} ${dirReason}`);
     const st = dst ? lstatOrNull(file) : null;
-    if (!st) return { ok: true, practices: {} };
+    if (!st) return { ok: true, practices: {}, health: { state: "missing", reason: "No ownership snapshot has been recorded." } }; // rule: ownership-health-missing
     const reason = unsafe(st, false);
-    if (reason) return fail("unsafe-path", `${file} ${reason}`);
+    if (reason) return unreadable("unsafe-path", `${file} ${reason}`);
+    let text;
+    // A read failure keeps the caller fields it always had (malformed, the JSON message); only health names it unreadable.
+    try { text = fs.readFileSync(file, "utf8"); } catch (error) { return { ...unreadable("io-error", `Could not read the ownership record: ${error.message}`), ...fail("malformed", `${file} is not valid JSON`) }; }
     let o;
-    try { o = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fail("malformed", `${file} is not valid JSON`); }
-    if (!plain(o) || o.v !== 1 || !plain(o.practices) || !Object.values(o.practices).every(plain)) return fail("malformed", `${file} is not a version 1 ownership record`);
-    return { ok: true, practices: o.practices };
-  } catch (error) { return fail("io-error", `Could not read the ownership record: ${error.message}`); }
+    try { o = JSON.parse(text); } catch { return malformed(`${file} is not valid JSON`); }
+    if (plain(o) && Number.isInteger(o.v) && o.v > 0 && o.v !== 1) return { ...fail("malformed", `${file} is not a version 1 ownership record`), health: { state: "unsupported-version", reason: `Ownership snapshot version ${o.v} is not supported.` } }; // rule: ownership-health-unsupported-version
+    if (!plain(o) || o.v !== 1 || !plain(o.practices) || !Object.values(o.practices).every(plain)) return malformed(`${file} is not a version 1 ownership record`);
+    return { ok: true, practices: o.practices, health: { state: "ok", reason: "A valid version 1 ownership snapshot was read." } };
+  } catch (error) { return unreadable("io-error", `Could not read the ownership record: ${error.message}`); }
 }
 
 /** null when writeOwnership could succeed now, else { message }. Probes with a scratch file that it removes; a folder it had to create is removed again. */
@@ -365,7 +396,9 @@ export function writeOwnership(projectDir, practice, record) {
   const read = readOwnership(projectDir);
   if (!read.ok) return read;
   if (typeof practice !== "string" || !plain(record)) return fail("invalid-event", "An ownership entry needs a practice name and an object.");
-  return saveOwnership(projectDir, { ...read.practices, [practice]: record });
+  const saved = saveOwnership(projectDir, { ...read.practices, [practice]: record });
+  if (saved.ok) recordOwnershipEvent(projectDir, "install", practice); // rule: ownership-install-after-save
+  return saved;
 }
 
 /** Deletes one practice's entry, and the file when none is left. A missing entry is { ok: true }. */
@@ -374,5 +407,7 @@ export function removeOwnership(projectDir, practice) {
   if (!read.ok) return read;
   if (!Object.hasOwn(read.practices, practice)) return { ok: true };
   const { [practice]: _gone, ...rest } = read.practices;
-  return saveOwnership(projectDir, rest);
+  const saved = saveOwnership(projectDir, rest);
+  if (saved.ok) recordOwnershipEvent(projectDir, "remove", practice); // rule: ownership-remove-after-save
+  return saved;
 }

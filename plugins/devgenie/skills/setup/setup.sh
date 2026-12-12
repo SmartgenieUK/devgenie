@@ -58,6 +58,8 @@ fi
 
 missing=''
 stale=''
+missing_details=''
+stale_details=''
 for dep in $DEPS; do
     found=$(command -v "$dep" 2>/dev/null)
     dep_state=missing
@@ -74,6 +76,21 @@ for dep in $DEPS; do
         done <<EOF_ROOTS
 $roots
 EOF_ROOTS
+    fi
+    case "$dep" in
+        node) practices='/devgenie:task; /devgenie:sessions; /devgenie:test; /devgenie:cac; /devgenie:evidence; /devgenie:raise; /devgenie:coarch; /devgenie:executor; /devgenie:uninstall; /devgenie:hitl; /devgenie:new; /devgenie:close recording and task-pointer changes; /devgenie:compactorclear recording; /devgenie:dashboard';;
+        jq) practices='/devgenie:task token recording; /devgenie:new; /devgenie:intake; /devgenie:foundation; /devgenie:gate; /devgenie:scaffold; /devgenie:agent-foundation receipt checks; /devgenie:agent-gate; /devgenie:agent-scaffold; /devgenie:agent-slice';;
+        openssl) practices='/devgenie:new; /devgenie:foundation; /devgenie:gate; /devgenie:scaffold; /devgenie:agent-foundation; /devgenie:agent-scaffold';;
+        base64) practices='/devgenie:foundation; /devgenie:gate; /devgenie:scaffold; /devgenie:agent-foundation; /devgenie:agent-scaffold';;
+    esac
+    if [ "$dep_state" != ok ]; then
+        detail=$(printf 'Dependency %s: %s; needed for: %s' "$dep" "$dep_state" "$practices")
+        case "$dep_state" in
+            missing) missing_details="${missing_details}${detail}
+";;
+            needs-restart) stale_details="${stale_details}${detail}
+";;
+        esac
     fi
     case "$dep_state" in
         missing) missing="${missing:+$missing, }$dep";;
@@ -108,7 +125,7 @@ elif below_floor; then
     message="Claude Code $claude_version is too old — DevGenie needs >= v$MIN_CLAUDE_VERSION. Update Claude Code, then re-run /devgenie:setup."
 elif [ -n "$missing" ]; then
     state=missing-deps
-    message="Missing required tool(s): $missing. Install them, then re-run /devgenie:setup."
+    message="Tool(s) not found in checked locations: $missing. Install tools needed for those practices, then re-run /devgenie:setup."
 elif [ -n "$stale" ]; then
     state=needs-restart
     message="$stale is installed but not visible to this session yet. Restart Claude Code, then re-run /devgenie:setup — do NOT reinstall."
@@ -116,8 +133,9 @@ else
     message='Environment ready. Next: make sure you are signed in to DevGenie, then run any /devgenie:* command.'
 fi
 printf '%s\n' "$state: $message"
+printf '%s' "$missing_details" "$stale_details"
 if [ "$state" = missing-deps ] || [ "$state" = needs-restart ]; then
-    if [ "$state" = missing-deps ]; then printf '%s\n' 'Required tools not found in checked locations.'; fi
+    if [ "$state" = missing-deps ]; then printf '%s\n' 'Install tools needed for the listed practices.'; fi
     if [ "$state" = missing-deps ] && [ -n "$stale" ]; then
         printf '%s\n' "Installed but not visible to this session: $stale. Restart Claude Code — do NOT reinstall these tools."
     fi

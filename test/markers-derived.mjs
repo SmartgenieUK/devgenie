@@ -6,7 +6,8 @@
 // with get_intake_prompt (checked in devgenie-core). No skill has the model write a marker, and no skill calls
 // get_agent_gate_prompt (the served agent-rating-gate prompt still has the model write agent-gate.json, an exception
 // owed to CR-064 F5 that holds only while nothing here fetches it). The written markers are run through the unchanged
-// guard. No network, no node_modules, no real private key. Needs bash, jq, openssl and base64 on PATH.
+// guard. The writer and the guard run with sh (CR-265 bands 2 and 3, 0.3.27). No network, no node_modules, no real
+// private key. Needs sh, jq, openssl and base64 on PATH.
 //   node test/markers-derived.mjs
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
@@ -20,9 +21,9 @@ const PLUGIN = join(REPO, "plugins", "devgenie");
 const GUARD = join(PLUGIN, "scripts", "guard.sh");
 const WRITER = join(PLUGIN, "scripts", "write-marker.sh");
 const read = (p) => readFileSync(p, "utf8").split("\r").join("");
-const VERSION = "0.3.26";
+const VERSION = "0.3.27";
 
-const missing = ["bash", "jq", "openssl", "base64"].filter((t) => spawnSync("bash", ["-c", `command -v ${t}`]).status !== 0);
+const missing = ["jq", "openssl", "base64"].filter((t) => spawnSync("sh", ["-c", `command -v ${t}`]).status !== 0);
 if (missing.length) {
   console.error(`MARKERS-DERIVED: FAIL — missing on PATH: ${missing.join(", ")}`);
   process.exit(1);
@@ -89,9 +90,9 @@ check("design.json appears in no guard and no skill", !guardText.includes("desig
 const gateSkill = read(join(PLUGIN, "skills", "gate", "SKILL.md"));
 const agentSkill = read(join(PLUGIN, "skills", "agent-gate", "SKILL.md"));
 check("the gate skill saves the response exactly as returned and runs the writer",
-  /exactly as returned/.test(gateSkill) && gateSkill.includes(".devgenie/gate-response.json") && /write-marker\.sh" gate /.test(gateSkill));
+  /exactly as returned/.test(gateSkill) && gateSkill.includes(".devgenie/gate-response.json") && /(^|[^a])sh "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/write-marker\.sh" gate /.test(gateSkill) && !/bash "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/write-marker/.test(gateSkill));
 check("the agent-gate skill saves the response exactly as returned and runs the writer",
-  /exactly as returned/.test(agentSkill) && agentSkill.includes(".devgenie/agent-gate-response.json") && /write-marker\.sh" agent-gate /.test(agentSkill));
+  /exactly as returned/.test(agentSkill) && agentSkill.includes(".devgenie/agent-gate-response.json") && /(^|[^a])sh "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/write-marker\.sh" agent-gate /.test(agentSkill) && !/bash "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/write-marker/.test(agentSkill));
 
 // A project directory with the saved response, the writer run in it.
 const work = mkdtempSync(join(tmpdir(), "markers-"));
@@ -100,12 +101,12 @@ function runWriter(args, responseName, response) {
   const proj = join(work, `proj${n++}`);
   mkdirSync(join(proj, ".devgenie"), { recursive: true });
   if (response !== undefined) writeFileSync(join(proj, ".devgenie", responseName), typeof response === "string" ? response : JSON.stringify(response, null, 2));
-  const r = spawnSync("bash", [WRITER.replace(/\\/g, "/"), ...args], { cwd: proj, encoding: "utf8" });
+  const r = spawnSync("sh", [WRITER.replace(/\\/g, "/"), ...args], { cwd: proj, encoding: "utf8" });
   return { proj, code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 const markerAt = (proj, name) => (existsSync(join(proj, ".devgenie", name)) ? readFileSync(join(proj, ".devgenie", name), "utf8") : null);
 function guardIn(proj, phase, root) {
-  const r = spawnSync("bash", [join(root, "scripts", "guard.sh").replace(/\\/g, "/"), phase], { cwd: proj, encoding: "utf8" });
+  const r = spawnSync("sh", [join(root, "scripts", "guard.sh").replace(/\\/g, "/"), phase], { cwd: proj, encoding: "utf8" });
   return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 

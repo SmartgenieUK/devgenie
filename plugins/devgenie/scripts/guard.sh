@@ -1,19 +1,20 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # guard.sh — DevGenie gate primitive. "The refusal is the product."
-# Plugin 0.3.8 fixture (devgenie-core CR-223, BRIEF-106): 0.3.7's guard with intake_receipt reading the receipt's
-# version (intake-rule/2: nine card questions, array 2; intake-rule/3: twelve, array 3 with the salvage triage as its
-# 22nd element, CR-223 item 3). The plugin release copies it.
+# Source: devgenie-core client/scripts/guard.sh, published as the plugin's scripts/guard.sh (CR-265 band 2). It is the
+# plugin 0.3.8 guard (test/fixtures/plugin-0.3.8/guard.sh) in plain POSIX sh, with the same arms, messages and exit
+# codes: the presence arms (intake, slice, agent-foundation, agent-slice) need only sh, POSIX utilities and git; the
+# receipt and signature arms still use jq, openssl and base64.
 # Verifies REAL artifacts on disk, never a state.json flag, so a hand-edited state
 # file can never be used to skip a gate. Prints a clear reason and exits non-zero on block.
-set -euo pipefail
+set -eu
 
 phase="${1:-}"
 here="$(cd "$(dirname "$0")" && pwd)"   # the plugin's scripts/, resolved before we leave it (keys/ sits beside it)
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$root"
 
-block() { echo "GATE BLOCKED ($phase): $1" >&2; exit 1; }
-ok()    { echo "GATE OK: $phase"; }
+block() { printf 'GATE BLOCKED (%s): %s\n' "$phase" "$1" >&2; exit 1; }
+ok()    { printf 'GATE OK: %s\n' "$phase"; }
 
 # Honest dependency check (BUG-03, as client/guard.sh): a tool missing from this session's PATH may still be
 # installed (the stale-PATH case right after an install), so probe the common locations before saying "install".
@@ -67,8 +68,9 @@ intake_receipt() {
     elif ($a.choices | type) == "array" then [$k, $a.status, ([$a.choices[] | [.force, .value, (.citations | cites)] | js] | sort_by(u16))]
     else [$k, $a.status, [($a.values | sort_by(u16)), ($a.citations | cites)]] end] | js' \
     .devgenie/intake.json > "$tmp/card.bin" 2>/dev/null || block "the intake result's card cannot be read — re-run /devgenie:intake."
-  card="$(openssl dgst -sha256 < "$tmp/card.bin")"; card="${card%$'\r'}"; card="${card##* }"
-  [[ "$card" =~ ^[0-9a-f]{64}$ ]] || block "could not hash the intake result's card with openssl."
+  card="$(openssl dgst -sha256 < "$tmp/card.bin")"; card="$(printf '%s' "$card" | tr -d '\r')"; card="${card##* }"
+  case "$card" in *[!0-9a-f]*) card="" ;; esac
+  [ "${#card}" -eq 64 ] || block "could not hash the intake result's card with openssl."
   # canonicalIntakeReceipt: a fixed-order JSON array, rebuilt from the marker alone.
   jq -j --arg card "$card" --argjson rver "$rver" "$defs"' ["devgenie-intake-receipt", $rver, .rule_version, .bank_version, .verdict, .starting_type,
       .depth, .facts.personal_data, .facts.regulated_data, .facts.governed_industry, .facts.volume_stated,

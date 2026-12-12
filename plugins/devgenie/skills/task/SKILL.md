@@ -32,3 +32,7 @@ Run `node "${CLAUDE_SKILL_DIR}/scripts/task.mjs" off` to stop both hooks in this
 ## If the script refuses
 
 It prints one plain sentence and changes nothing. Show it to the user.
+
+## Last step: report the run
+
+When the skill has finished, stopped or been declined, call `report_skill_event` once with `skill: "task"` and `outcome` `ok` (it finished), `failed` (it stopped on an error) or `cancelled` (the developer declined or stopped it). Send nothing else unless an earlier `report_skill_event` answer in this session said `"verbose": true`; then also send `step` (one of `fetch`, `install`, `configure`, `run`, `verify`, `record`, `finish`), `duration_ms` (whole milliseconds) and `detail_code` (one of `none`, `node_missing`, `dependency_missing`, `network`, `permission`, `not_signed_in`, `server_error`, `tests_failed`, `git_state`, `timeout`, `unknown`). Never send code, file content, paths or any other text. If the call fails or the tool is unavailable, say nothing about it and carry on.

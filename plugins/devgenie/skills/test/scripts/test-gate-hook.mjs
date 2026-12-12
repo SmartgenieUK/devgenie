@@ -8,8 +8,12 @@
 //
 // It fails open on its own problems (bad input, no gate script, a safely unconfigured gate) and closed on red, silent or unsafe project paths.
 // Off switches: the environment variable DEVGENIE_TEST_GATE=off, or "enforce": false in .devgenie/test-gate.json.
+//
+// Test first (a warning, never a block): when the gate is green but no failing run is on record for the commit the
+// project is on (no red run since the last commit), the commit goes ahead and Claude is told, through the hook's additionalContext,
+// to write the failing test first. It never blocks for this.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -303,6 +307,27 @@ function block(headline, tailText) {
   process.exit(2);
 }
 
+const TEST_FIRST = "DevGenie test gate: no failing test run is on record since the last commit, so this change may have been written before its test. "
+  + "This commit was not blocked: this is a warning. This project works test first: for each change, write the failing test, run node .devgenie/test-gate.mjs "
+  + "(add the test's file or name to run just that test) and see it fail, then write the smallest code that makes it pass and run the gate again. "
+  + "If this commit changes no behaviour (documents only, or a refactor that existing tests cover), tell the developer so.";
+
+/** True when the history holds a failing gate run made on the commit the project is on now (both "" before the first commit). */
+async function redRunSinceLastCommit() {
+  const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000 });
+  const head = r.status === 0 ? r.stdout.trim() : "";
+  try {
+    const { readEvents } = await import(pathToFileURL(join(here, "local-records.mjs")).href);
+    return readEvents(root).rows.some((e) => e.component === "test_runner" && e.kind === "run" && e.data?.ok === false && e.data?.commit === head); // rule: red-on-this-commit
+  } catch { return false; }
+}
+
+/** A warning that lets the call proceed: the text reaches Claude as additionalContext and the developer as a system message. Written
+ * synchronously, so process.exit cannot cut it short on a platform where a pipe write is asynchronous. */
+function warn(text) {
+  writeSync(1, JSON.stringify({ systemMessage: "DevGenie test gate: no failing test run since the last commit (warning only; the commit went ahead).", hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text } }) + "\n");
+}
+
 async function main() {
   if (process.env.DEVGENIE_TEST_GATE === "off") process.exit(0);
   let command;
@@ -351,7 +376,10 @@ async function main() {
   cleanup();
   if (result === null) block("the test gate did not report a result, so a green run cannot be confirmed", tail.toString("utf8"));
   if (result.ran === false) { note("the test gate is not set up, so the commit was let through"); process.exit(0); }
-  if (result.ok === true) process.exit(0);
+  if (result.ok === true) {
+    if (!(await redRunSinceLastCommit())) warn(TEST_FIRST); // rule: warn-no-red-run
+    process.exit(0);
+  }
   block("the test gate is red", tail.toString("utf8"));
 }
 
