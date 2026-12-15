@@ -26,6 +26,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const MAX_BYTES = 8192;
 // KINDS[component][kind][eventVersion] is an exact payload schema: key -> list of allowed strings, "string" (up to 256 characters),
@@ -84,6 +85,17 @@ const LEGACY = [{
   file: "admissions.jsonl", component: "change_admission", kind: "refusal", keys: ["cited_ids", "outcome", "reason", "time"], tsKey: "time",
   valid: (r) => typeof r.time === "string" && r.outcome === "refused" && ["unsupported_form", "missing_citation", "missing_record", "not_admitted"].includes(r.reason) && Array.isArray(r.cited_ids) && r.cited_ids.every((id) => typeof id === "string"),
   toData: (r) => ({ outcome: r.outcome, reason: r.reason, cited_ids: r.cited_ids.join(" ") }),
+}, {
+  // The evidence gate's refusals report (CR-230), written by its evidence-report.mjs: the project-relative file whose write was refused,
+  // the check that refused it, and whether a later write to that file landed (only the newest row for a file is ever marked).
+  file: "evidence-refusals.jsonl", component: "evidence", kind: "refusal", keys: ["check", "file", "retry_passed", "ts"],
+  valid: (r) => typeof r.ts === "string" && typeof r.file === "string" && typeof r.check === "string" && typeof r.retry_passed === "boolean",
+  toData: (r) => ({ file: r.file, check: r.check, retry_passed: r.retry_passed }),
+}, {
+  // The two-window practice's brief report (CR-230), written by briefs.mjs set: the brief's name and the status it moved to.
+  file: "briefs.jsonl", component: "two_window", kind: "brief_status", keys: ["brief", "status", "ts"],
+  valid: (r) => typeof r.ts === "string" && typeof r.brief === "string" && ["drafting", "issued", "returned", "accepted", "rejected"].includes(r.status),
+  toData: (r) => ({ brief: r.brief, status: r.status }),
 }];
 const ENVELOPE = ["component", "data", "event_version", "id", "kind", "ts", "v"];
 const CONTENDED = ["EEXIST", "EPERM", "EACCES", "EBUSY"];
@@ -317,6 +329,303 @@ export function readEvents(projectDir) {
   } catch (error) {
     return { rows: [], health: { "events.jsonl": { state: "unreadable", reason: `Could not read the records: ${error.message}`, malformed: 0, unsupported: 0, incompleteTail: false } } };
   }
+}
+
+// ── The token ledger (CR-230 slice 1) ────────────────────────────────────────────────────────────────────────────────────────
+// metrics/token-ledger.jsonl is the task practice's ledger (record-tokens.sh): one row per finished session, cumulative for a
+// resumed session. It is read here, never written, repaired or truncated, and it is not an event source (no envelope, no KINDS).
+// readTokenLedger(projectDir) returns { rows, health } and never throws. A row is an explicit projection; a line that is not a
+// well-formed row counts as malformed; an unfinished last line is withheld, as for every other source.
+const COUNTERS = ["input", "output", "cache_creation", "cache_read"];
+const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+const strOr = (v) => typeof v === "string" ? v : "";
+function parseLedgerLine(line) {
+  let o;
+  try { o = JSON.parse(line); } catch { return BAD; }
+  if (!plain(o) || typeof o.ts !== "string" || !Number.isFinite(Date.parse(o.ts)) || typeof o.session !== "string" || typeof o.task !== "string") return BAD;
+  if (!plain(o.tokens) || ![...COUNTERS, "total_billed"].every((k) => isCount(o.tokens[k]))) return BAD;
+  if (!plain(o.by_model) || !Object.values(o.by_model).every((m) => plain(m) && COUNTERS.every((k) => isCount(m[k])))) return BAD;
+  return {
+    source: "token-ledger.jsonl", ts: o.ts, session: o.session, task: o.task, project: strOr(o.project), user_email: strOr(o.user_email), hostname: strOr(o.hostname),
+    tokens: pick(o.tokens, [...COUNTERS, "total_billed"]), by_model: Object.fromEntries(Object.entries(o.by_model).map(([model, m]) => [model, pick(m, COUNTERS)])),
+  };
+}
+export function readTokenLedger(projectDir) {
+  try {
+    const dir = path.join(projectDir, "metrics");
+    const st = lstatOrNull(dir);
+    const r = scan(dir, st ? unsafe(st, true) : null, "token-ledger.jsonl", parseLedgerLine); // rule: ledger-source-read
+    return { rows: r.out, health: r.health };
+  } catch (error) {
+    return { rows: [], health: { state: "unreadable", reason: `The token ledger could not be read: ${error.message}.`, malformed: 0, unsupported: 0, incompleteTail: false } };
+  }
+}
+
+// ── The intake readiness report (CR-268) ─────────────────────────────────────────────────────────────────────────────────────
+// .devgenie/intake.json is intake's marker (write-intake-marker.sh: the s_intake decision verbatim plus "gate"). Its unsigned
+// readiness report and for_your_admin checklist are read here, never written. readReadiness(projectDir) returns
+// { report, health } and never throws: report is null unless health.state is "ok"; state is missing (no intake recorded),
+// none (intake recorded without a readiness report: a software build, or a server before contract v1.55), ok, malformed or
+// unreadable. Every field is an explicit projection; one field of the wrong shape, or a missing for_your_admin beside a
+// report, makes the whole report malformed; a file-system failure is unreadable, bad JSON malformed.
+const str = (v) => typeof v === "string" && v.length <= 2000;
+const strList = (v) => Array.isArray(v) && v.length <= 100 && v.every(str);
+const listOf = (v, ok) => Array.isArray(v) && v.length <= 100 && v.every((x) => plain(x) && ok(x));
+const hitOk = (x) => ["key", "decision", "stage", "problem"].every((k) => str(x[k])) && (str(x.value) || strList(x.value));
+const controlOk = (x) => ["platform", "decision", "control", "switch_on"].every((k) => str(x[k])) && (x.build_in === undefined || str(x.build_in));
+const MARKER_MAX = 1024 * 1024;
+const adminOk = (x) => ["platform", "decision", "do"].every((k) => str(x[k]));
+export function readReadiness(projectDir) {
+  const result = (state, reason, report = null) => ({ report, health: { state, reason } });
+  try {
+    const dir = path.join(projectDir, ".devgenie"), file = path.join(dir, "intake.json");
+    const dst = lstatOrNull(dir);
+    const dirReason = dst ? unsafe(dst, true) : null;
+    if (dirReason) return result("unreadable", `${dir} ${dirReason}.`);
+    const st = dst ? lstatOrNull(file) : null;
+    if (!st) return result("missing", "No intake has been recorded in this project.");
+    const reason = unsafe(st, false);
+    if (reason) return result("unreadable", `${file} ${reason}.`);
+    if (st.size > MARKER_MAX) return result("malformed", `${file} is larger than ${MARKER_MAX} bytes.`);
+    let text, o;
+    try { text = fs.readFileSync(file, "utf8"); } catch (error) { return result("unreadable", `${file} could not be read: ${error.message}.`); }
+    try { o = JSON.parse(text); } catch { return result("malformed", `${file} is not valid JSON.`); }
+    if (!plain(o) || o.gate !== "intake") return result("malformed", `${file} is not an intake marker.`);
+    const r = o.readiness;
+    if (r === undefined || r === null) return result("none", "The recorded intake carries no readiness report: intake returns one for an agent build once every question is answered.");
+    const da = plain(r) ? r.decisions_avoided : undefined;
+    // The checklist beside the report must be stated: an array, or null for an admin. A missing one is not read as "admin".
+    const admin = o.for_your_admin;
+    if (!plain(r) || !listOf(r.hit_later, hitOk) || !listOf(r.platform_controls, controlOk) || !plain(da) || !strList(da.decisions)
+      || da.count !== da.decisions.length || (admin !== null && !listOf(admin, adminOk))) return result("malformed", `${file} holds a readiness report of the wrong shape.`);
+    return result("ok", "The readiness report of the recorded intake was read.", {
+      verdict: str(o.verdict) ? o.verdict : "",
+      decided_at: plain(o.receipt) && str(o.receipt.decided_at) ? o.receipt.decided_at : "",
+      hit_later: r.hit_later.map((x) => pick(x, ["key", "value", "decision", "stage", "problem"])),
+      for_your_admin: admin === null ? null : admin.map((x) => pick(x, ["platform", "decision", "do"])),
+      platform_controls: r.platform_controls.map((x) => ({ ...pick(x, ["platform", "decision", "control", "switch_on"]), ...(x.build_in === undefined ? {} : { build_in: x.build_in }) })),
+      decisions_avoided: { count: da.count, decisions: [...da.decisions] },
+    });
+  } catch (error) { return result("unreadable", `The intake record could not be read: ${error.message}.`); }
+}
+
+// ── The project's records (CR-230: the records board and the change-admission view) ────────────────────────────────────────
+// docs/records/*.md are the project's change, bug and owner-decision records (the raise and hitl kits). They are read here, never
+// written. readRecordFiles(projectDir) is async (it may load the records kit) and never rejects; it returns { rows, health }. Each row
+// is a projection of the front matter: { file, type, id, title, status, raised, description, severity, resolution, question,
+// recommendation, problems }, each field the recorded string or "". The front matter is read the way the commit admission check
+// reads it (cac-check.mjs), so a record that check cannot read is one the board says it cannot read.
+// problems comes from the project's own records kit when it is installed (.devgenie/kit/raise/records.mjs, else the hitl kit's copy,
+// a regular file): its readRecords(dir) is the full check `records.mjs check` runs; it writes nothing. It reads every record file
+// itself, so it is used only when no record file was skipped. Without a loadable kit,
+// problems is a light check instead (unreadable front matter, an unknown type, an id that does not match the file, a status outside
+// its kind's list, a shared id) and health.check says "light".
+// Health: missing (no docs/records folder), unreadable (the folder is a link, not a folder, or could not be listed), or ok, with
+// skipped counting record files that are links, not regular files or could not be read (a skipped file is never shown as a record),
+// check "kit" or "light", and kitReason saying why the kit's check was not used.
+const RECORD_STATUS = { change: ["open", "accepted", "parked", "closed"], bug: ["open", "fixed", "closed"], hitl: ["open", "resolved", "withdrawn"] };
+const RECORD_FIELDS = ["type", "id", "title", "status", "raised", "description", "severity", "resolution", "question", "recommendation"];
+// null when the block is absent, unclosed, or has a line that is not `name: value`, a repeated name or an unbalanced quote.
+function frontMatter(text) {
+  const all = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
+  const close = all.indexOf("---", 1);
+  if (all[0] !== "---" || close < 0) return null;
+  const out = {};
+  for (const raw of all.slice(1, close)) {
+    if (raw.trim() === "" || raw.trimStart().startsWith("#")) continue;
+    const hit = raw.match(/^([a-z][a-z0-9_-]*):\s*(.*)$/);
+    if (hit === null || Object.hasOwn(out, hit[1])) return null;
+    let v = hit[2].trim();
+    const opens = v.startsWith('"') || v.startsWith("'"), closes = v.endsWith('"') || v.endsWith("'");
+    if (opens || closes) {
+      if (!(v.length >= 2 && opens && v[0] === v[v.length - 1])) return null; // a quoted value needs the same quote at both ends
+      v = v.slice(1, -1);
+    }
+    out[hit[1]] = v;
+  }
+  return out;
+}
+function recordRow(file, text) {
+  const f = frontMatter(text);
+  const row = { file, ...Object.fromEntries(RECORD_FIELDS.map((k) => [k, typeof f?.[k] === "string" ? f[k] : ""])), problems: [] };
+  if (!f) { row.problems.push("its front matter could not be read"); return row; }
+  if (!Object.hasOwn(RECORD_STATUS, row.type)) row.problems.push(row.type ? `the type '${row.type}' is not change, bug or hitl` : "it has no type");
+  else {
+    if (!new RegExp(`^${row.type}-\\d{3,}$`).test(row.id) || file !== `${row.id}.md`) row.problems.push("its id does not match its file name"); // rule: record-id-matches-file
+    if (!RECORD_STATUS[row.type].includes(row.status)) row.problems.push(row.status ? `the status '${row.status}' is not one a ${row.type} can have` : "it has no status");
+  }
+  return row;
+}
+const RECORDS_KITS = [".devgenie/kit/raise/records.mjs", ".devgenie/kit/hitl/records.mjs"];
+// file -> the kit's problem sentences, or { reason } when no kit check could be used.
+async function kitProblems(projectDir, dir) {
+  const kit = RECORDS_KITS.filter((rel) => !linkedAncestor(projectDir, rel)).map((rel) => path.join(projectDir, rel)).find((p) => { const st = lstatOrNull(p); return st && !unsafe(st, false); }); // rule: kit-no-linked-ancestors
+  if (!kit) return { reason: "the records kit is not installed in this project" };
+  try {
+    const m = await import(pathToFileURL(kit).href);
+    if (typeof m.readRecords !== "function") return { reason: "the installed records kit has no readRecords" };
+    const list = m.readRecords(dir);
+    return new Map(list.map((r) => [r.file, Array.isArray(r.problems) ? r.problems.map(String) : []])); // rule: records-kit-problems
+  } catch (error) { return { reason: `the records kit's check failed: ${String(error?.message ?? error)}` }; }
+}
+export async function readRecordFiles(projectDir) {
+  const health = { state: "ok", skipped: 0, check: "light" };
+  try {
+    const dir = path.join(projectDir, "docs", "records");
+    const above = linkedAncestor(projectDir, "docs/records"); // a linked docs folder could be anywhere: never read through it
+    if (above) return { rows: [], health: { state: "unreadable", skipped: 0, check: "light", reason: `${above}.` } }; // rule: records-no-linked-ancestors
+    const st = lstatOrNull(dir);
+    if (!st) return { rows: [], health: { state: "missing", skipped: 0, check: "light" } };
+    const reason = unsafe(st, true);
+    if (reason) return { rows: [], health: { state: "unreadable", skipped: 0, check: "light", reason: `${dir} ${reason}.` } };
+    const rows = [];
+    for (const file of fs.readdirSync(dir).filter((n) => n.endsWith(".md") && n !== "INDEX.md" && !n.startsWith("_")).sort()) {
+      const p = path.join(dir, file);
+      try {
+        const fst = lstatOrNull(p);
+        if (!fst || unsafe(fst, false)) { health.skipped += 1; continue; } // rule: record-file-safety
+        rows.push(recordRow(file, fs.readFileSync(p, "utf8")));
+      } catch { health.skipped += 1; }
+    }
+    const byId = new Map();
+    for (const r of rows) if (r.id) byId.set(r.id, (byId.get(r.id) ?? 0) + 1);
+    for (const r of rows) if (r.id && byId.get(r.id) > 1) r.problems.push(`another record also has the id '${r.id}'`);
+    // The kit's readRecords lists and reads every record file itself, without these safety checks, so it runs only when no file was skipped.
+    const full = !rows.length ? { reason: "there are no records to check" }
+      : health.skipped ? { reason: "a record file was skipped, so the records kit's check, which reads every file, was not run" } // rule: kit-only-when-safe
+        : await kitProblems(projectDir, dir);
+    if (full instanceof Map) {
+      health.check = "kit";
+      for (const r of rows) r.problems = full.get(r.file) ?? ["the records kit did not check this file"];
+    } else health.kitReason = full.reason;
+    return { rows, health };
+  } catch (error) {
+    return { rows: [], health: { state: "unreadable", skipped: 0, check: "light", reason: `The records could not be read: ${error.message}.` } };
+  }
+}
+
+// ── What is installed and wired (CR-230: the features panel) ───────────────────────────────────────────────────────────────
+// probeFiles(projectDir, rels) returns { rel: "present" | "absent" | "unsafe" | "unreadable" } and never throws: present means a regular,
+// unlinked file under folders that are not links (a linked folder on the way makes it unsafe). Nothing is opened or read. readProjectSettings(projectDir) reads .claude/settings.json and .claude/settings.local.json
+// (the project's own settings, never the user's; a linked .claude folder is refused) and returns { commands, statusLine, health }: commands is every hook entry's command
+// and arguments joined by spaces, statusLine the status line command or null, and health per file { state: missing | ok | malformed
+// | unreadable, reason? }. Nothing is written.
+// The folders between the project and rel (".claude", ".claude/hooks"): the first that is a link or not a folder, as a reason; else null.
+// Absent folders are not a reason (the path is then simply absent).
+function linkedAncestor(projectDir, rel) {
+  const parts = rel.split("/").slice(0, -1);
+  for (let i = 1; i <= parts.length; i++) {
+    const dir = path.join(projectDir, ...parts.slice(0, i)), st = lstatOrNull(dir);
+    if (!st) return null;
+    const reason = unsafe(st, true);
+    if (reason) return `${dir} ${reason}`; // rule: no-linked-ancestors
+  }
+  return null;
+}
+export function probeFiles(projectDir, rels) {
+  const out = {};
+  for (const rel of rels) {
+    try {
+      if (linkedAncestor(projectDir, rel)) { out[rel] = "unsafe"; continue; }
+      const st = lstatOrNull(path.join(projectDir, rel));
+      out[rel] = !st ? "absent" : unsafe(st, false) ? "unsafe" : "present"; // rule: probe-regular-files
+    } catch { out[rel] = "unreadable"; }
+  }
+  return out;
+}
+export function readProjectSettings(projectDir) {
+  const commands = [], health = {};
+  let statusLine = null;
+  for (const name of ["settings.json", "settings.local.json"]) {
+    const file = path.join(projectDir, ".claude", name);
+    try {
+      const above = linkedAncestor(projectDir, `.claude/${name}`); // a linked .claude could be the user's own folder: never read through it
+      if (above) { health[name] = { state: "unreadable", reason: `${above}.` }; continue; }
+      const st = lstatOrNull(file);
+      if (!st) { health[name] = { state: "missing" }; continue; }
+      const reason = unsafe(st, false);
+      if (reason) { health[name] = { state: "unreadable", reason: `${file} ${reason}.` }; continue; }
+      let o;
+      try { o = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) {
+        health[name] = error instanceof SyntaxError ? { state: "malformed", reason: `${file} is not valid JSON.` } : { state: "unreadable", reason: `${file} could not be read: ${error.message}.` };
+        continue;
+      }
+      if (!plain(o) || (o.hooks !== undefined && !plain(o.hooks))) { health[name] = { state: "malformed", reason: `${file} is not a settings object.` }; continue; }
+      for (const groups of Object.values(o.hooks ?? {})) {
+        for (const g of Array.isArray(groups) ? groups : []) {
+          for (const h of Array.isArray(g?.hooks) ? g.hooks : []) {
+            if (plain(h) && typeof h.command === "string") commands.push([h.command, ...(Array.isArray(h.args) ? h.args.map(String) : [])].join(" "));
+          }
+        }
+      }
+      if (plain(o.statusLine) && typeof o.statusLine.command === "string") statusLine = o.statusLine.command;
+      health[name] = { state: "ok" };
+    } catch (error) { health[name] = { state: "unreadable", reason: `${file} could not be read: ${error.message}.` }; }
+  }
+  return { commands, statusLine, health };
+}
+
+// readSwitchConfigs(projectDir, rels) reads each named project config (".devgenie/cac.json", ".devgenie/test-gate.json") for its
+// "enforce" switch and returns { rel: { state: missing | ok | malformed | unreadable, enforce?, reason? } }; never through a link
+// or a linked folder, never written, never throws.
+export function readSwitchConfigs(projectDir, rels) {
+  const out = {};
+  for (const rel of rels) {
+    const file = path.join(projectDir, rel);
+    try {
+      const above = linkedAncestor(projectDir, rel);
+      if (above) { out[rel] = { state: "unreadable", reason: `${above}.` }; continue; }
+      const st = lstatOrNull(file);
+      if (!st) { out[rel] = { state: "missing" }; continue; }
+      const reason = unsafe(st, false);
+      if (reason) { out[rel] = { state: "unreadable", reason: `${file} ${reason}.` }; continue; } // rule: switch-config-safety
+      let o;
+      try { o = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) { out[rel] = error instanceof SyntaxError ? { state: "malformed", reason: `${file} is not valid JSON.` } : { state: "unreadable", reason: `${file} could not be read: ${error.message}.` }; continue; }
+      out[rel] = plain(o) ? { state: "ok", enforce: o.enforce } : { state: "malformed", reason: `${file} is not a settings object.` };
+    } catch (error) { out[rel] = { state: "unreadable", reason: `${file} could not be read: ${error.message}.` }; }
+  }
+  return out;
+}
+
+// ── The intake report (CR-230: the intake report panel) ──────────────────────────────────────────────────────────────────
+// docs/inputs/intake-report.json is written by intake's served writer (write-intake-marker.sh) from the signed decision. It is read
+// here, never written. readIntakeReport(projectDir) returns { report, health } and never throws: health.state is missing, ok,
+// malformed, unsupported (another schema) or unreadable (a link, a linked folder on the way, or a read failure), with a reason.
+// report is a projection: { schema, verdict, starting_type, depth, decided_at, card: [{ key, status, answer, other_used }],
+// open_for_foundation: [key], gaps: [{ element, rating, load_bearing, refused }] }; an answer is its values joined, or its
+// choices as "<force> <value>", or "".
+const INTAKE_SCHEMAS = ["intake-report/v2", "intake-report/v3"];
+const textOf = (v) => typeof v === "string" ? v : "";
+function cardAnswer(a) {
+  if (Array.isArray(a?.values)) return a.values.map(String).join(", ");
+  if (Array.isArray(a?.choices)) return a.choices.map((c) => `${textOf(c?.force).replace(/_/g, " ")} ${textOf(c?.value)}`.trim()).join("; ");
+  return "";
+}
+export function readIntakeReport(projectDir) {
+  const rel = "docs/inputs/intake-report.json", file = path.join(projectDir, rel);
+  try {
+    const above = linkedAncestor(projectDir, rel);
+    if (above) return { report: null, health: { state: "unreadable", reason: `${above}.` } };
+    const st = lstatOrNull(file);
+    if (!st) return { report: null, health: { state: "missing" } };
+    const reason = unsafe(st, false);
+    if (reason) return { report: null, health: { state: "unreadable", reason: `${file} ${reason}.` } };
+    let o;
+    try { o = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) {
+      return { report: null, health: error instanceof SyntaxError ? { state: "malformed", reason: `${file} is not valid JSON.` } : { state: "unreadable", reason: `${file} could not be read: ${error.message}.` } };
+    }
+    if (!plain(o)) return { report: null, health: { state: "malformed", reason: `${file} is not a report object.` } };
+    if (!INTAKE_SCHEMAS.includes(o.schema)) return { report: null, health: { state: "unsupported", reason: `${file} has schema ${JSON.stringify(o.schema ?? null)}, not one this dashboard reads.` } }; // rule: intake-schema
+    if (!plain(o.card)) return { report: null, health: { state: "malformed", reason: `${file} has no solution card.` } };
+    const report = {
+      schema: o.schema, verdict: textOf(o.verdict), starting_type: textOf(o.starting_type), depth: textOf(o.depth), decided_at: textOf(o.decided_at),
+      card: Object.entries(o.card).map(([key, a]) => ({ key, status: textOf(a?.status), answer: cardAnswer(a), other_used: a?.other_used === true })),
+      open_for_foundation: Array.isArray(o.open_for_foundation) ? o.open_for_foundation.map(String) : [],
+      gaps: Array.isArray(o.gaps) ? o.gaps.filter(plain).map((g) => ({ element: textOf(g.element), rating: textOf(g.rating), load_bearing: g.load_bearing === true, refused: g.refused === true })) : [],
+    };
+    return { report, health: { state: "ok" } };
+  } catch (error) { return { report: null, health: { state: "unreadable", reason: `${file} could not be read: ${error.message}.` } }; }
 }
 
 // ── The ownership record (CR-237 slice 5) ────────────────────────────────────────────────────────────────────────────────────

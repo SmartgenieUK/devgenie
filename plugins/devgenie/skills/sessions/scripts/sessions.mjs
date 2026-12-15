@@ -11,6 +11,7 @@ function recordHistory(library, project, kind, practice) {
 
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,7 +48,13 @@ const STATUS = { type: "command", command: 'sh "${CLAUDE_PROJECT_DIR}/.devgenie/
 const OLD_STATUS = { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' };
 const plain = (obj) => obj !== null && typeof obj === "object" && !Array.isArray(obj);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+// Line endings are not content. Text is fingerprinted with CRLF read as LF, and a recorded fingerprint taken over the raw,
+// LF or CRLF form of the same text still matches (records written before this rule hold either).
+const eol = (b, to) => Buffer.from(Buffer.from(b).toString("latin1").replace(/\r?\n/g, to), "latin1");
+const digest = (b) => createHash("sha256").update(b).digest("hex");
+const owns = (recorded, b) => [Buffer.from(b), eol(b, "\n"), eol(b, "\r\n")].some((x) => digest(x) === recorded);
+const sameText = (a, b) => eol(a, "\n").equals(eol(b, "\n"));
+const sha = (bytes) => digest(eol(bytes, "\n"));
 const say = (text) => console.log(text);
 class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
@@ -70,6 +77,16 @@ function readSettings() {
     }
   }
   return settings;
+}
+
+// A status line the developer set in the local project settings or their own user settings, which a project
+// statusLine would hide. Returns the file that holds it, or null. An unreadable file holds nothing Claude Code uses.
+function otherStatusLine() {
+  const files = [path(".claude/settings.local.json"), join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json")];
+  return files.find((file) => {
+    try { const s = JSON.parse(readFileSync(file, "utf8")); return plain(s) && s.statusLine !== undefined && s.statusLine !== null; }
+    catch { return false; }
+  }) ?? null;
 }
 
 function readRecord(owned) {
@@ -103,7 +120,7 @@ function dropHandler(settings) {
     .filter((g, i) => g.hooks.length || !groups[i].hooks.length || Object.keys(g).length > 1);
 }
 
-async function install(carryOn) {
+async function install(carryOn, useOurs = false) {
   if (!existsSync(source(FILES[3]))) refuse("The DevGenie records library is missing from this plugin, so nothing was changed.");
   const library = await loadLibrary();
   const found = library.readOwnership(project); // an unreadable record is the probe's to report, below
@@ -121,7 +138,7 @@ async function install(carryOn) {
   } catch {}
   const usable = new Set();
   for (const file of FILES) {
-    const bytes = readFileSync(source(file));
+    const bytes = eol(readFileSync(source(file)), "\n"); // a CRLF plugin cache is written LF
     if (!existsSync(path(file))) {
       write(file, bytes);
       record.files[file] = sha(bytes);
@@ -130,10 +147,10 @@ async function install(carryOn) {
       say(`added ${file}`);
     } else {
       const current = readFileSync(path(file));
-      if (current.equals(bytes)) {
+      if (sameText(current, bytes)) {
         usable.add(file);
         say(`already present ${file}`);
-      } else if (record.files[file] === sha(current)) { // an older copy this installer wrote and the developer has not changed
+      } else if (owns(record.files[file], current)) { // an older copy this installer wrote and the developer has not changed
         write(file, bytes);
         record.files[file] = sha(bytes);
         usable.add(file);
@@ -144,17 +161,23 @@ async function install(carryOn) {
   }
   let changed = false;
   const older = record.statusline_added === true && same(settings.statusLine, OLD_STATUS); // this installer's older entry
-  if ((older || !("statusLine" in settings)) && usable.has(FILES[0])) {
+  // Never silently hide the developer's own. --use-devgenie-status-line is their choice to show DevGenie's in this project over
+  // one in their user settings; a local one still wins over the project, so it is kept and named either way.
+  let theirs = older || "statusLine" in settings ? null : otherStatusLine();
+  if (useOurs && theirs && !theirs.endsWith("settings.local.json")) theirs = null;
+  if (theirs) say(`kept your status line in ${theirs}; DevGenie's was not added`);
+  else if ((older || !("statusLine" in settings)) && usable.has(FILES[0])) {
     settings.statusLine = STATUS;
     record.statusline_added = true;
     changed = true;
     written.push(`the project status line in ${SETTINGS}`);
     say(older ? "updated the project status line" : "added the project status line");
-  } else if ("statusLine" in settings) say("kept the existing project status line");
+  } else if (same(settings.statusLine, STATUS)) say("already present the project status line");
+  else if ("statusLine" in settings) say("kept the existing project status line");
   // The older status line goes only when no status command still names it (an unretargeted one keeps it working).
   const named = JSON.stringify(settings.statusLine ?? null).includes("statusline.mjs");
   if (!named && OLD_FILE in record.files && existsSync(path(OLD_FILE))) {
-    if (record.files[OLD_FILE] === sha(readFileSync(path(OLD_FILE)))) {
+    if (owns(record.files[OLD_FILE], readFileSync(path(OLD_FILE)))) {
       unlinkSync(path(OLD_FILE));
       delete record.files[OLD_FILE];
       say(`removed the older ${OLD_FILE}`);
@@ -215,7 +238,7 @@ async function undo() {
   }
   for (const [file, hash] of Object.entries(record.files)) {
     if (!existsSync(path(file))) continue;
-    if (sha(readFileSync(path(file))) === hash) {
+    if (owns(hash, readFileSync(path(file)))) {
       unlinkSync(path(file));
       say(`removed ${file}`);
     } else say(`kept ${file} because it changed after install`);
@@ -269,11 +292,13 @@ async function report() {
 
 try {
   const [command, ...extra] = process.argv.slice(2);
-  const carryOn = command === "install" && extra.length === 1 && extra[0] === "--without-ownership-record";
-  if ((extra.length && !carryOn) || !["install", "undo", "off", "on", "report"].includes(command)) refuse("Use sessions.mjs with install (optionally --without-ownership-record), undo, off, on or report.");
+  const flags = new Set(extra), known = ["--without-ownership-record", "--use-devgenie-status-line"];
+  const carryOn = flags.has(known[0]), useOurs = flags.has(known[1]);
+  if ((extra.length && (command !== "install" || flags.size !== extra.length || extra.some((f) => !known.includes(f)))) || !["install", "undo", "off", "on", "report"].includes(command))
+    refuse("Use sessions.mjs with install (optionally --without-ownership-record or --use-devgenie-status-line), undo, off, on or report.");
   if (command !== "report" && (["install", "undo"].includes(command) ? [SETTINGS, RECORD, ...FILES, OLD_FILE] : [SWITCH]).some(linked))
     refuse("A project path is a link, so nothing was changed.");
-  if (command === "install") await install(carryOn);
+  if (command === "install") await install(carryOn, useOurs);
   else if (command === "undo") await undo();
   else if (command === "off") { write(SWITCH, ""); say("Session records are off for this project."); }
   else if (command === "on") { if (existsSync(path(SWITCH))) unlinkSync(path(SWITCH)); say("Session records are on for this project."); }

@@ -30,7 +30,12 @@ const PRACTICES = [
   ["coarch", ".devgenie/kit/coarch.json", "../../coarch/scripts/briefs.mjs"],
 ];
 const plain = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+// Line endings are not content, exactly as each practice's own undo decides. Text is fingerprinted with CRLF read as LF, and a
+// recorded fingerprint taken over the raw, LF or CRLF form of the same text still matches (records written before this rule hold either).
+const eol = (b, to) => Buffer.from(Buffer.from(b).toString("latin1").replace(/\r?\n/g, to), "latin1");
+const digest = (b) => createHash("sha256").update(b).digest("hex");
+const owns = (recorded, b) => [Buffer.from(b), eol(b, "\n"), eol(b, "\r\n")].some((x) => digest(x) === recorded);
+const sameText = (a, b) => eol(a, "\n").equals(eol(b, "\n"));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const formatted = (o) => Buffer.from(JSON.stringify(o, null, 2) + "\n");
 const outside = (p) => isAbsolute(p) || p === ".." || p.startsWith(".." + sep);
@@ -306,7 +311,7 @@ function projectPlan(p, data, nodes) {
   }
   function owned(name, hash) {
     if (!has(name)) return;
-    if (bytes(name) && sha(bytes(name)) === hash) remove(name);
+    if (bytes(name) && owns(hash, bytes(name))) remove(name);
     else notice("kept: " + name + " (differs from the DevGenie original)", name);
   }
   const r = data.records;
@@ -354,7 +359,7 @@ function projectPlan(p, data, nodes) {
   if (r.cac) {
     if (r.cac.hook_added && has(SETTINGS)) {
       const original = bytes(SETTINGS), obj = settings();
-      if (sha(original) === r.cac.settings_sha) {
+      if (owns(r.cac.settings_sha, original)) {
         settingsChanges(r.cac.settings_created ? {} : JSON.parse(Buffer.from(r.cac.settings_original, "base64").toString("utf8")));
         if (r.cac.settings_created) remove(SETTINGS);
         else {
@@ -424,7 +429,7 @@ function projectPlan(p, data, nodes) {
     }
     for (const file of r.raise.files.map((f) => ({ ...f, path: kitDestination("raise", f.path) }))) {
       if (!has(file.path)) continue;
-      if (bytes(file.path)?.equals(Buffer.from(file.body.replace(/\r\n/g, "\n")))) remove(file.path);
+      if (bytes(file.path) && sameText(bytes(file.path), file.body)) remove(file.path);
       else notice("kept: " + file.path + " (differs from the DevGenie original)", file.path);
     }
     remove(".devgenie/kit-raise.json");
@@ -436,7 +441,7 @@ function projectPlan(p, data, nodes) {
         continue;
       }
       if (!has(file.path)) continue;
-      if (text(file.path) === file.body) remove(file.path, "removes: " + file.path + " (identical to the DevGenie starter; kept if you changed it)");
+      if (sameText(text(file.path), file.body)) remove(file.path, "removes: " + file.path + " (identical to the DevGenie starter; kept if you changed it)");
       else notice("kept: " + file.path + " (differs from the DevGenie original)", file.path);
       const dir = dirname(file.path).split(sep).join("/");
       if (dir !== ".") emptyDirectory(dir);
@@ -497,9 +502,7 @@ function cleanupRaise(p) {
   for (const file of p.records.raise.files) {
     const destination = join(p.root, kitDestination("raise", file.path));
     if (!info(destination)?.isFile()) continue;
-    const body = readFileSync(destination).toString("base64");
-    const expected = Buffer.from(file.body.replace(/\r\n/g, "\n")).toString("base64");
-    if (body === expected) rmSync(destination);
+    if (sameText(readFileSync(destination), file.body)) rmSync(destination);
   }
   if (info(join(p.root, ".devgenie/kit-raise.json"))) rmSync(join(p.root, ".devgenie/kit-raise.json"));
 }

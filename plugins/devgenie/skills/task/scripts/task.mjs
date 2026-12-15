@@ -20,7 +20,7 @@ function recordHistory(library, project, kind, practice) {
   }
 }
 
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync, rmSync, statSync, lstatSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, statSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -56,7 +56,14 @@ const refuse = (m) => {
   throw new Refusal(m);
 };
 
-const sha = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
+// Line endings are not content. Text is fingerprinted with CRLF read as LF, and a recorded fingerprint taken over the raw,
+// LF or CRLF form of the same text still matches (records written before this rule hold either).
+const eol = (b, to) => Buffer.from(Buffer.from(b).toString("latin1").replace(/\r?\n/g, to), "latin1");
+const digest = (b) => createHash("sha256").update(b).digest("hex");
+const owns = (recorded, b) => [Buffer.from(b), eol(b, "\n"), eol(b, "\r\n")].some((x) => digest(x) === recorded);
+const sameText = (a, b) => eol(a, "\n").equals(eol(b, "\n"));
+const sha = (p) => digest(eol(readFileSync(p), "\n"));
+const copyLF = (src, dest) => writeFileSync(dest, eol(readFileSync(src), "\n")); // a CRLF plugin cache is written LF
 const readText = (p) => (existsSync(p) ? readFileSync(p, "utf8") : null);
 
 function readSettings() {
@@ -156,15 +163,15 @@ async function install(kitDir, carryOn) {
     const dest = path(".claude", "hooks", f);
     const src = join(SKILL_DIR, "scripts", f);
     if (!existsSync(dest)) {
-      copyFileSync(src, dest);
+      copyLF(src, dest);
       written.add(`.claude/hooks/${f}`);
       manifest.files[f] = sha(dest);
       done.push(`.claude/hooks/${f}: added`);
-    } else if (readFileSync(dest, "utf8") === readFileSync(src, "utf8")) {
+    } else if (sameText(readFileSync(dest), readFileSync(src))) {
       if (prior.files?.[f]) manifest.files[f] = prior.files[f];
       done.push(`.claude/hooks/${f}: already there`);
-    } else if (prior.files?.[f] === sha(dest)) { // rule: refresh-unedited (our own older copy, unchanged since install, is brought up to date)
-      copyFileSync(src, dest);
+    } else if (owns(prior.files?.[f], readFileSync(dest))) { // rule: refresh-unedited (our own older copy, unchanged since install, is brought up to date)
+      copyLF(src, dest);
       written.add(`.claude/hooks/${f}`);
       manifest.files[f] = sha(dest);
       done.push(`.claude/hooks/${f}: updated`);
@@ -292,7 +299,7 @@ async function uninstall() {
   for (const [f, hash] of Object.entries(m.files ?? {})) {
     const p = path(".claude", "hooks", f);
     if (!existsSync(p)) continue;
-    if (sha(p) !== hash) {
+    if (!owns(hash, readFileSync(p))) {
       say(`.claude/hooks/${f}: left in place (it was changed after install)`);
       continue;
     }

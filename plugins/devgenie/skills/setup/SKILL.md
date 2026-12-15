@@ -50,3 +50,18 @@ Only on `ready`, `missing-deps` or `needs-restart`. Call the **`get_entitlements
 - **Never handle the sign-in token.** Do not read it, store it, print it, pass it as a tool argument, or write it to any file or the transcript. Claude Code keeps it; `setup.sh` makes no server call and holds no credential — keep it that way.
 - **Never fabricate a pass.** An unknown Claude Code version is `version-unknown`, not "probably fine." A stale dependency is `needs-restart`, never `missing`.
 - **Never advance the build.** `setup` readies the environment; it does not run `/devgenie:new` or any build step.
+
+## Step 3 — Record the outcomes (always, last)
+
+Whatever happened above, including a stop at Step 1, record this run's step outcomes for the developer's local dashboard
+(`/devgenie:dashboard`). Run, with the sign-in outcome that fits:
+
+```
+sh "${CLAUDE_PLUGIN_ROOT}/skills/setup/setup.sh" --record "<sign-in outcome>"
+```
+
+The sign-in outcome is exactly one of: `passed` (`get_entitlements` succeeded), `failed: not signed in` (`AUTH_INVALID`
+or the tool was not available), `failed: no active plan` (`UPGRADE_REQUIRED`), `failed: server unreachable`
+(`CORE_UNREACHABLE`), or `skipped: setup stopped before sign-in` (Step 1 stopped on the Claude Code version). It writes
+only `.devgenie/step-ledger.jsonl` in this folder; nothing leaves the machine. Show its one line; if it says some steps
+were not recorded, say so in one sentence and do not retry.

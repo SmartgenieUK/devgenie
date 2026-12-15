@@ -41,7 +41,13 @@ const warning = (cause) => [
   "  3. Quit: stop here.",
 ].join("\n");
 
-const sha = (b) => createHash("sha256").update(b).digest("hex");
+// Line endings are not content. Text is fingerprinted with CRLF read as LF, and a recorded fingerprint taken over the raw,
+// LF or CRLF form of the same text still matches (records written before this rule hold either).
+const eol = (b, to) => Buffer.from(Buffer.from(b).toString("latin1").replace(/\r?\n/g, to), "latin1");
+const digest = (b) => createHash("sha256").update(b).digest("hex");
+const owns = (recorded, b) => [Buffer.from(b), eol(b, "\n"), eol(b, "\r\n")].some((x) => digest(x) === recorded);
+const sameText = (a, b) => eol(a, "\n").equals(eol(b, "\n"));
+const sha = (b) => digest(eol(b, "\n"));
 const rel = (p) => relative(project, p).split("\\").join("/");
 const say = (m) => console.log(m);
 const die = (m) => { console.error(m); process.exit(2); };
@@ -127,7 +133,7 @@ function pruneEmpty(dir, stopAt) {
 
 function removeOwned(record, relPath, abs) {
   if (!existsSync(abs)) { say(`absent ${relPath}`); return; }
-  if (sha(readFileSync(abs)) === record.files[relPath]) { rmSync(abs); say(`removed ${relPath}`); } else say(`kept (changed since install) ${relPath}`);
+  if (owns(record.files[relPath], readFileSync(abs))) { rmSync(abs); say(`removed ${relPath}`); } else say(`kept (changed since install) ${relPath}`);
 }
 
 function checkInside(r, directory = false, absent = false) {
@@ -221,7 +227,7 @@ if (opts.undo) {
   for (const r of Object.keys(record.files)) removeOwned(record, r, join(project, r));
   if (record.config_created) {
     if (!existsSync(CONFIG)) say(`absent ${rel(CONFIG)}`);
-    else if (sha(readFileSync(CONFIG)) === record.config_sha) { rmSync(CONFIG); say(`removed ${rel(CONFIG)}`); } else say(`kept (changed since install) ${rel(CONFIG)}`);
+    else if (owns(record.config_sha, readFileSync(CONFIG))) { rmSync(CONFIG); say(`removed ${rel(CONFIG)}`); } else say(`kept (changed since install) ${rel(CONFIG)}`);
   }
   const dropped = library.removeOwnership(project, "test");
   if (!dropped.ok) die(dropped.message);
@@ -268,9 +274,9 @@ function decide(abs, bytes, kind) {
   checkRead(abs);
   const r = relative(project, abs).split(sep).join("/");
   if (!existsSync(abs)) { decisions.push({ abs, r, bytes, action: "created" }); return; }
-  const cur = sha(readFileSync(abs));
-  if (cur === sha(bytes)) { decisions.push({ abs, r, bytes, action: "unchanged" }); return; }
-  if (record.files[r] === cur) { decisions.push({ abs, r, bytes, action: "updated" }); return; }
+  const cur = readFileSync(abs);
+  if (sameText(cur, bytes)) { decisions.push({ abs, r, bytes, action: "unchanged" }); return; }
+  if (owns(record.files[r], cur)) { decisions.push({ abs, r, bytes, action: "updated" }); return; }
   const why = record.files[r] ? "changed since install" : "not installed by DevGenie";
   if (kind !== "kit") die(`A different file is in the way at ${r} (${why}), so nothing was changed. Move it aside or run --undo, then run this again.`);
   decisions.push({ abs, r, bytes, action: `kept (${why})` });
@@ -319,7 +325,7 @@ try {
 const files = { ...record.files };
 const written = [];
 for (const d of decisions) {
-  if (d.action === "created" || d.action === "updated") { mkdirSync(dirname(d.abs), { recursive: true }); writeFileSync(d.abs, d.bytes); files[d.r] = sha(d.bytes); written.push(d.r); }
+  if (d.action === "created" || d.action === "updated") { mkdirSync(dirname(d.abs), { recursive: true }); writeFileSync(d.abs, eol(d.bytes, "\n")); files[d.r] = sha(d.bytes); written.push(d.r); }
   say(`${d.action} ${d.r}`);
 }
 
@@ -335,7 +341,7 @@ if (cfgText === null) {
   say(`created ${rel(CONFIG)}`);
 } else if (command !== existingCmd) {
   const text = `${JSON.stringify({ ...(plain(cfg) ? cfg : {}), command }, null, 2)}\n`;
-  const ours = record.config_created && record.config_sha === sha(cfgText);
+  const ours = record.config_created && owns(record.config_sha, cfgText);
   writeFileSync(CONFIG, text);
   configCreated = ours;
   configSha = ours ? sha(text) : null;
@@ -362,7 +368,7 @@ if (wantHook) {
   dropHandler(settings.obj);
   if (settingsCreated && Object.keys(settings.obj).length === 0) { rmSync(settingsPath); pruneEmpty(dirname(settingsPath), project); settingsCreated = false; } else writeAtomic(settingsPath, `${JSON.stringify(settings.obj, null, 2)}\n`);
   const hs = join(dg, "test-gate-hook.mjs");
-  if (existsSync(hs) && sha(readFileSync(hs)) === files[rel(hs)]) { rmSync(hs); delete files[rel(hs)]; say(`removed ${rel(hs)}`); }
+  if (existsSync(hs) && owns(files[rel(hs)], readFileSync(hs))) { rmSync(hs); delete files[rel(hs)]; say(`removed ${rel(hs)}`); }
   hookAdded = false;
   say(`removed the hook entry from ${rel(settingsPath)}`);
 }

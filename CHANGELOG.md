@@ -2,6 +2,11 @@
 
 ## 0.3.28
 
+- **Changed: `/devgenie:dashboard` shows much more of your project.** Alongside events and source health it now shows token usage and session logs, the records board (change requests, bugs and HITLs) with the change-admission view, what you have installed and wired, the evidence gate's refusals, the intake report and its readiness section, the two-window briefs, and the outcome of each `/devgenie:setup` and `/devgenie:new` step. It is still a local HTML file: nothing leaves your machine. It honours every off switch, and it never reads through a linked docs or kit folder (CR-230, CR-268).
+- **Changed: `/devgenie:setup` records how each step ended**, including the sign-in result, in `.devgenie/step-ledger.jsonl` for the dashboard. Nothing is sent anywhere (CR-230).
+- **Changed: the `/devgenie:sessions` status line is DevGenie's standard line, and it never hides yours.** It shows the model, a bar of context left, the folder, the git branch and the session cost, and always prints even when Claude Code's input never closes. If your project's local settings or your own user settings already have a status line, the installer keeps yours, says where it is, and adds none; Claude offers to switch or to add DevGenie's phase and task to your script. Plain sh, no Node.
+- **Fixed: on Windows, a file that differs only in line endings counts as unchanged.** Refresh, reconcile and undo no longer treat untouched kit and plugin files as edited, and fingerprints recorded with either line ending are accepted.
+- **New: a HITL can be withdrawn.** When a decision request turns out not to be needed, the HITL kit records it as withdrawn, with the date and the owner's words, instead of forcing an answer.
 - **Changed: the plugin tells the DevGenie service which version it is.** Each request to the DevGenie server carries one header, `X-DevGenie-Plugin-Version`, holding this plugin's version number, so DevGenie can see which versions are in use. It carries nothing else: no key, token or account detail. Signing in is unchanged and stays with Claude Code's own `/mcp` Authenticate (CR-261).
 - **Unchanged: signing up.** Any email works; the company name and LinkedIn URL on your account page are optional.
 

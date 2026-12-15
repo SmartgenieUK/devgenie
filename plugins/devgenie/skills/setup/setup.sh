@@ -5,6 +5,24 @@ DEPS='node jq openssl base64'
 NODE_INSTALL_URL='https://nodejs.org'
 SIGNIN_LINE='To sign in: in Claude Code run /mcp, choose plugin:devgenie:devgenie-core, then Authenticate (or accept the first-use prompt).'
 
+# With --record <sign-in outcome> (the skill's last step), the same checks run silently and each step's outcome is appended
+# to this folder's step ledger by the plugin's step-ledger script (its file, never a sign-in store): steps setup:claude-version,
+# setup:node, setup:jq, setup:openssl, setup:base64 and setup:sign-in, each outcome "passed", "failed: <why>" or
+# "skipped: <why>". Nothing else is written; without --record nothing is written at all.
+RECORD=no
+SIGNIN_OUTCOME=''
+if [ "${1-}" = --record ]; then
+    [ "$#" -eq 2 ] || { printf '%s\n' 'usage: setup.sh [--record "passed" | "failed: <why>" | "skipped: <why>"]' >&2; exit 2; }
+    case "${2-}" in
+        passed|'failed: '?*|'skipped: '?*) ;;
+        *) printf '%s\n' 'usage: setup.sh [--record "passed" | "failed: <why>" | "skipped: <why>"]' >&2; exit 2;;
+    esac
+    RECORD=yes
+    SIGNIN_OUTCOME=$2
+    exec 3>&1 1>/dev/null
+fi
+dep_outcomes=''
+
 normalize_paths() {
     tr -d '\r' | awk '
     {
@@ -96,6 +114,14 @@ EOF_ROOTS
         missing) missing="${missing:+$missing, }$dep";;
         needs-restart) stale="${stale:+$stale, }$dep";;
     esac
+    case "$dep_state" in
+        ok) dep_outcomes="$dep_outcomes$dep passed
+";;
+        missing) dep_outcomes="$dep_outcomes$dep failed: not found
+";;
+        needs-restart) dep_outcomes="$dep_outcomes$dep failed: installed but not visible to this session; restart Claude Code
+";;
+    esac
 done
 
 claude_version=''
@@ -149,5 +175,31 @@ if [ "$state" = missing-deps ] || [ "$state" = needs-restart ]; then
     esac
 fi
 printf '%s\n' "$SIGNIN_LINE"
+if [ "$RECORD" = yes ]; then
+    exec 1>&3
+    if [ -z "$claude_version" ]; then version_outcome='failed: version unknown'
+    elif below_floor; then version_outcome="failed: version $claude_version is below $MIN_CLAUDE_VERSION"
+    else version_outcome=passed; fi
+    ledger="$(dirname "$0")/../../scripts/step-ledger.sh"
+    recorded=0
+    why=''
+    record_step() {
+        if out=$(sh "$ledger" "setup:$1" "$2" 2>&1); then recorded=$((recorded + 1)); else why=${out:-the step-ledger script failed}; fi
+    }
+    record_step claude-version "$version_outcome"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        record_step "${line%% *}" "${line#* }"
+    done <<EOF_OUTCOMES
+$dep_outcomes
+EOF_OUTCOMES
+    record_step sign-in "$SIGNIN_OUTCOME"
+    if [ "$recorded" -eq 6 ]; then
+        printf '%s\n' "Recorded 6 setup steps in this folder's step ledger."
+        exit 0
+    fi
+    printf '%s\n' "Recorded $recorded of 6 setup steps; the rest were not recorded: $why"
+    exit 1
+fi
 [ "$state" = ready ] && exit 0
 exit 1
