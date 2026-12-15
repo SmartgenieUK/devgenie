@@ -90,7 +90,8 @@ row=$(jq -s -c \
 } >> "$proj/metrics/token-ledger.jsonl" || true
 
 # Refresh the per-task report so it includes this session, only when task-report.mjs is in our install record
-# with the hash we installed (never execute a colliding or modified script). Best effort: never changes exit status.
+# with the hash we installed (never execute a colliding or modified script). Line endings are not content: the
+# recorded hash may be of the raw, LF or CRLF form of the same text. Best effort: never changes exit status.
 report="$proj/.claude/hooks/task-report.mjs"
 expected_sha=$(jq -r '.practices.task.files["task-report.mjs"] // empty' "$proj/.devgenie/ownership.json" 2>/dev/null | tr -d '\r' || true)
 if [ -z "$expected_sha" ]; then
@@ -98,9 +99,9 @@ if [ -z "$expected_sha" ]; then
 fi
 actual_sha=""
 if [ -n "$expected_sha" ] && [ -f "$report" ]; then
-  actual_sha=$(node -e 'const {createHash}=require("node:crypto"),{readFileSync}=require("node:fs");process.stdout.write(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' "$report" 2>/dev/null || true)
+  actual_sha=$(node -e 'const {createHash}=require("node:crypto"),{readFileSync}=require("node:fs");const raw=readFileSync(process.argv[1]).toString("latin1"),lf=raw.replace(/\r?\n/g,"\n"),h=(t)=>createHash("sha256").update(Buffer.from(t,"latin1")).digest("hex");process.stdout.write([raw,lf,lf.replace(/\n/g,"\r\n")].map(h).join(" "))' "$report" 2>/dev/null || true)
 fi
-if [ -n "$expected_sha" ] && [ "$actual_sha" = "$expected_sha" ]; then
-  node "$report" "$proj" >/dev/null 2>&1 || true
-fi
+case " $actual_sha " in
+  *" $expected_sha "*) [ -n "$expected_sha" ] && { node "$report" "$proj" >/dev/null 2>&1 || true; } ;;
+esac
 exit 0

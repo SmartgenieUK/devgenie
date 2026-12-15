@@ -36,6 +36,7 @@ const warnOwnership = (cause) => console.error(warning(cause));
 const BRIEFS_DIR = join("docs", "briefs");
 // The local report: one JSON line per status change.
 const REPORT = join(".devgenie", "briefs.jsonl");
+const lf = (text) => text.replace(/\r\n/g, "\n"); // line endings are not content: a starter that differs only in them is unchanged
 // Every status a brief can hold, in the order a brief moves through them.
 const STATUSES = ["drafting", "issued", "returned", "accepted", "rejected"];
 
@@ -158,7 +159,7 @@ async function remove(kitPath) {
   for (const { to, shown, body } of kitFiles(kit, kitPath)) {
     if (to !== join(BRIEFS_DIR, "TEMPLATE.md") && to !== join(BRIEFS_DIR, "INDEX.md")) { console.log(`kept ${shown} (not a coarch starter)`); continue; } // rule: coarch-starters-only
     if (!existsSync(to)) continue;
-    if (readFileSync(to, "utf8") === body) { unlinkSync(to); console.log(`removed ${shown}`); }
+    if (lf(readFileSync(to, "utf8")) === lf(body)) { unlinkSync(to); console.log(`removed ${shown}`); }
     else console.log(`kept ${shown} (it has been edited)`);
     const dir = dirname(to);
     if (dir !== "." && existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);

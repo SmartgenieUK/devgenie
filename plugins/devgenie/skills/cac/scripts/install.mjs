@@ -39,7 +39,13 @@ const warning = (cause) => [
 ].join("\n");
 const loadLibrary = () => import(new URL("../../../scripts/local-records.mjs", import.meta.url).href); // a file that is missing is refused plainly just before this is called
 
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+// Line endings are not content. Text is fingerprinted with CRLF read as LF, and a recorded fingerprint taken over the raw,
+// LF or CRLF form of the same text still matches (records written before this rule hold either).
+const eol = (b, to) => Buffer.from(Buffer.from(b).toString("latin1").replace(/\r?\n/g, to), "latin1");
+const digest = (b) => createHash("sha256").update(b).digest("hex");
+const owns = (recorded, b) => [Buffer.from(b), eol(b, "\n"), eol(b, "\r\n")].some((x) => digest(x) === recorded);
+const sameText = (a, b) => eol(a, "\n").equals(eol(b, "\n"));
+const sha = (bytes) => digest(eol(bytes, "\n"));
 const rel = (path) => relative(project, path).split(sep).join("/");
 const say = (text) => console.log(text);
 const die = (text) => { console.error(text); process.exit(2); };
@@ -233,7 +239,7 @@ function writeAtomic(path, bytes) {
 /** Decide settings changes before writing anything. Never restore over a later edit. */
 function unwire(record, settings) {
   if (!record.hook_added || !settings.exists) return null;
-  if (sha(settings.bytes) === record.settings_sha) {
+  if (owns(record.settings_sha, settings.bytes)) {
     return record.settings_created
       ? { action: "remove" }
       : { action: "write", bytes: Buffer.from(record.settings_original, "base64") };
@@ -304,11 +310,11 @@ async function main() {
     for (const [path, hash] of Object.entries(record.files)) {
       const absolute = join(project, path);
       if (!existsSync(absolute)) say("absent " + path);
-      else if (sha(readFileSync(absolute)) === hash) removals.push(absolute);
+      else if (owns(hash, readFileSync(absolute))) removals.push(absolute);
       else say("kept (changed since install) " + path);
     }
     if (record.config_created && existsSync(CONFIG)) {
-      if (sha(readFileSync(CONFIG)) === record.config_sha) removals.push(CONFIG);
+      if (owns(record.config_sha, readFileSync(CONFIG))) removals.push(CONFIG);
       else say("kept (changed since install) " + rel(CONFIG));
     }
     // All inputs and removal targets have been checked before the first change.
@@ -337,9 +343,9 @@ async function main() {
     guardProjectPath(absolute);
     const path = rel(absolute);
     if (!existsSync(absolute)) { decisions.push({ absolute, path, bytes, action: "created" }); return; }
-    const current = sha(readFileSync(absolute));
-    if (current === sha(bytes)) { decisions.push({ absolute, path, bytes, action: "unchanged" }); return; }
-    if (record.files[path] === current) {
+    const current = readFileSync(absolute);
+    if (sameText(current, bytes)) { decisions.push({ absolute, path, bytes, action: "unchanged" }); return; }
+    if (owns(record.files[path], current)) {
       writeDestination(absolute);
       decisions.push({ absolute, path, bytes, action: "updated" });
       return;
@@ -431,7 +437,7 @@ async function main() {
   for (const decision of decisions) {
     if (decision.action === "created" || decision.action === "updated") {
       mkdirSync(dirname(decision.absolute), { recursive: true });
-      writeDestination(decision.absolute, decision.bytes);
+      writeDestination(decision.absolute, eol(decision.bytes, "\n")); // a CRLF plugin cache is written LF
       next.files[decision.path] = sha(decision.bytes);
       written.push(decision.path);
     }
