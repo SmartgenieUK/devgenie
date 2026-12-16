@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cookie-consent": {
+      "type": "http",
+      "url": "https://api.smartgenie.co.uk/api/v1/mcp"
+    }
+  }
+}
