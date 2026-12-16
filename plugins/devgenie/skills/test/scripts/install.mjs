@@ -219,6 +219,17 @@ if (opts.undo) {
   const record = loadRecord();
   if (!record.exists) { say("absent .devgenie/ownership.json (nothing to remove)"); process.exit(0); }
   preflightUndo(record); // rule: undo-containment
+  const parents = new Set();
+  for (const r of Object.keys(record.files)) {
+    let dir = dirname(resolve(project, r));
+    const root = join(dg, "kit", "test");
+    while (dir === root || dir.startsWith(root + sep)) {
+      parents.add(dir);
+      dir = dirname(dir);
+    }
+  }
+  const kitParents = [...parents].sort((a, b) => b.split(sep).length - a.split(sep).length);
+  for (const dir of kitParents) checkInside(rel(dir), true);
   const settings = record.hook_added ? loadSettings() : null; // validated before anything is changed
   if (record.hook_added && settings.exists) {
     dropHandler(settings.obj);
@@ -233,6 +244,7 @@ if (opts.undo) {
   if (!dropped.ok) die(dropped.message);
   say("removed the test entry of .devgenie/ownership.json");
   if (existsSync(RECORD)) { rmSync(RECORD); say(`removed ${rel(RECORD)}`); }
+  for (const dir of kitParents) pruneEmpty(dir, join(dg, "kit"));
   pruneEmpty(join(dg, "kit", "test"), dg);
   pruneEmpty(join(dg, "kit"), dg);
   if (!Object.hasOwn(found.practices, "test")) recordHistory(library, project, "remove", "test"); // rule: test-legacy-remove-history
@@ -317,40 +329,23 @@ function preflightInstall() {
 }
 preflightInstall(); // rule: install-containment
 
-// ---- apply ------------------------------------------------------------------------------------------------------------------
-try {
-  const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
-  await recordProject(project);
-} catch {}
+// Compute durable intent before applying any resource changes.
 const files = { ...record.files };
-const written = [];
 for (const d of decisions) {
-  if (d.action === "created" || d.action === "updated") { mkdirSync(dirname(d.abs), { recursive: true }); writeFileSync(d.abs, eol(d.bytes, "\n")); files[d.r] = sha(d.bytes); written.push(d.r); }
-  say(`${d.action} ${d.r}`);
+  if (d.action === "created" || d.action === "updated") files[d.r] = sha(d.bytes);
 }
-
 let configCreated = record.config_created;
 let configSha = record.config_sha;
-if (cfgText === null) {
-  const text = `${JSON.stringify({ command }, null, 2)}\n`;
-  mkdirSync(dg, { recursive: true });
-  writeFileSync(CONFIG, text);
-  configCreated = true;
-  configSha = sha(text);
-  written.push(rel(CONFIG));
-  say(`created ${rel(CONFIG)}`);
-} else if (command !== existingCmd) {
-  const text = `${JSON.stringify({ ...(plain(cfg) ? cfg : {}), command }, null, 2)}\n`;
-  const ours = record.config_created && owns(record.config_sha, cfgText);
-  writeFileSync(CONFIG, text);
-  configCreated = ours;
-  configSha = ours ? sha(text) : null;
-  written.push(rel(CONFIG));
-  say(`updated ${rel(CONFIG)}`);
-} else say(`unchanged ${rel(CONFIG)}`);
-
+let configText = null;
+if (cfgText === null || command !== existingCmd) {
+  configText = `${JSON.stringify({ ...(plain(cfg) ? cfg : {}), command }, null, 2)}\n`;
+  configCreated = cfgText === null || (record.config_created && owns(record.config_sha, cfgText));
+  configSha = configCreated ? sha(configText) : null;
+}
 let hookAdded = record.hook_added;
 let settingsCreated = record.settings_created;
+let settingsText;
+let removeHookFile = false;
 if (wantHook) {
   const obj = settings.obj;
   if (hasHandler(obj)) say(`unchanged ${rel(settingsPath)} (the hook entry is already there)`);
@@ -358,33 +353,56 @@ if (wantHook) {
     obj.hooks = obj.hooks ?? {};
     obj.hooks.PreToolUse = obj.hooks.PreToolUse ?? [];
     obj.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ ...HANDLER }] });
-    writeAtomic(settingsPath, `${JSON.stringify(obj, null, 2)}\n`);
+    settingsText = `${JSON.stringify(obj, null, 2)}\n`;
     hookAdded = true;
     if (!settings.exists) settingsCreated = true;
-    written.push(`the hook entry in ${rel(settingsPath)}`);
-    say(`${settings.exists ? "updated" : "created"} ${rel(settingsPath)}`);
   }
-} else if (record.hook_added && settings?.exists) {
+} else if (!wantHook && record.hook_added && settings?.exists) {
   dropHandler(settings.obj);
-  if (settingsCreated && Object.keys(settings.obj).length === 0) { rmSync(settingsPath); pruneEmpty(dirname(settingsPath), project); settingsCreated = false; } else writeAtomic(settingsPath, `${JSON.stringify(settings.obj, null, 2)}\n`);
+  settingsText = settingsCreated && Object.keys(settings.obj).length === 0 ? null : `${JSON.stringify(settings.obj, null, 2)}\n`;
+  if (settingsText === null) settingsCreated = false;
   const hs = join(dg, "test-gate-hook.mjs");
-  if (existsSync(hs) && owns(files[rel(hs)], readFileSync(hs))) { rmSync(hs); delete files[rel(hs)]; say(`removed ${rel(hs)}`); }
+  removeHookFile = existsSync(hs) && owns(files[rel(hs)], readFileSync(hs));
+  if (removeHookFile) delete files[rel(hs)];
   hookAdded = false;
-  say(`removed the hook entry from ${rel(settingsPath)}`);
+}
+const next = { config_created: configCreated, config_sha: configSha, settings_created: settingsCreated, hook_added: hookAdded, files };
+if (!probe) {
+  const saved = library.writeOwnership(project, "test", next);
+  if (!saved.ok) {
+    console.error(warning(saved.message));
+    process.exit(3);
+  }
 }
 
+// ---- apply ------------------------------------------------------------------------------------------------------------------
+try {
+  const { recordProject } = await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url));
+  await recordProject(project);
+} catch {}
+const written = [];
+for (const d of decisions) {
+  if (d.action === "created" || d.action === "updated") { mkdirSync(dirname(d.abs), { recursive: true }); writeFileSync(d.abs, eol(d.bytes, "\n")); written.push(d.r); }
+  say(`${d.action} ${d.r}`);
+}
+if (configText !== null) {
+  mkdirSync(dg, { recursive: true });
+  writeFileSync(CONFIG, configText);
+  written.push(rel(CONFIG));
+  say(`${cfgText === null ? "created" : "updated"} ${rel(CONFIG)}`);
+} else say(`unchanged ${rel(CONFIG)}`);
+if (settingsText !== undefined) {
+  if (settingsText === null) { rmSync(settingsPath); pruneEmpty(dirname(settingsPath), project); }
+  else writeAtomic(settingsPath, settingsText);
+  if (removeHookFile) { const hs = join(dg, "test-gate-hook.mjs"); rmSync(hs); say(`removed ${rel(hs)}`); }
+  if (wantHook) {
+    written.push(`the hook entry in ${rel(settingsPath)}`);
+    say(`${settings.exists ? "updated" : "created"} ${rel(settingsPath)}`);
+  } else say(`removed the hook entry from ${rel(settingsPath)}`);
+}
 if (probe) { // carried on without fixing: no record anywhere, and the developer is told what uninstall will leave
   say("Installed without an ownership record. /devgenie:uninstall will not remove these:");
   for (const item of written) say(`  ${item}`);
-} else {
-  const next = { config_created: configCreated, config_sha: configSha, settings_created: settingsCreated, hook_added: hookAdded, files };
-  const saved = library.writeOwnership(project, "test", next);
-  if (!saved.ok) { // the probe passed but the write failed (a race): say what this run left behind
-    console.error(warning(saved.message));
-    console.error("This run had already written:");
-    for (const item of written) console.error(`  ${item}`);
-    process.exit(3);
-  }
 }
 
 if (opts.kit !== null) {

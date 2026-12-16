@@ -1,5 +1,12 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.29
+
+- **Fixed: kit files are saved exactly as DevGenie sent them.** During `/devgenie:new`, `/devgenie:raise` and `/devgenie:cac`, the plugin's new `kit-fetch` helper downloads each kit through a short-lived signed link and checks its SHA-256 and byte count before anything is installed. Claude no longer retypes kit files, so a single mistyped character can no longer corrupt a kit, and installs use fewer tokens. Needs Node. If the helper is missing, `/devgenie:new` stops and asks you to update the plugin (BUG-67).
+- **Fixed: the guard unlocks scaffolding only for the ARCH.md that passed the gate.** Editing or deleting the rated architecture after the gate now locks scaffolding again, until the new text is rated (BUG-17).
+- **Fixed: undoing the test practice leaves no empty kit folders behind,** and keeps your own files and edits. A test install that is interrupted and retried keeps its ownership record, so undo still knows what it installed (BUG-51, BUG-59).
+- **Changed: `/devgenie:update` tells you to run `/reload-plugins` after updating,** with no restart of Claude Code needed (BUG-73).
+
 ## 0.3.28
 
 - **Changed: `/devgenie:dashboard` shows much more of your project.** Alongside events and source health it now shows token usage and session logs, the records board (change requests, bugs and HITLs) with the change-admission view, what you have installed and wired, the evidence gate's refusals, the intake report and its readiness section, the two-window briefs, and the outcome of each `/devgenie:setup` and `/devgenie:new` step. It is still a local HTML file: nothing leaves your machine. It honours every off switch, and it never reads through a linked docs or kit folder (CR-230, CR-268).

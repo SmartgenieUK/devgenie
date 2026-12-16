@@ -18,7 +18,7 @@ const STAGED = [
 const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "step-ledger.jsonl", "dashboard.html", "events.jsonl", "ownership.json"].map((p) => ".devgenie/" + p);
 const OWNERSHIP = ".devgenie/ownership.json";
 const OWNABLE = ["sessions", "cac", "test", "task", "raise", "coarch"]; // the practices whose install record has moved into the ownership record; the others keep their own file
-const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/cac", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
+const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/cac", ".devgenie/kit/test/files", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
 const BUILT = ["state.json", "config.json", "intake.json", "gate.json", "profile.json", "design.json", "gate-ledger.jsonl"].map((p) => ".devgenie/" + p)
   .concat([".claude/statusline.mjs", ".claude/statusline.sh", ".claude/hooks/record-tokens.sh"]);
 const PRACTICES = [
@@ -354,6 +354,15 @@ function projectPlan(p, data, nodes) {
     for (const [file, hash] of Object.entries(r.test.files)) owned(file, hash);
     if (r.test.config_created) owned(".devgenie/test-gate.json", r.test.config_sha);
     remove(".devgenie/test-gate.install.json");
+    const parents = new Set();
+    for (const file of Object.keys(r.test.files)) {
+      let dir = dirname(relative(p.root, resolve(p.root, file))).split(sep).join("/");
+      while (dir === ".devgenie/kit/test" || dir.startsWith(".devgenie/kit/test/")) {
+        parents.add(dir);
+        dir = dirname(dir).split(sep).join("/");
+      }
+    }
+    for (const dir of [...parents].sort(deepest)) prune(dir, ".devgenie/kit");
     prune(".devgenie/kit/test", ".devgenie"); prune(".devgenie/kit", ".devgenie");
   }
   if (r.cac) {
