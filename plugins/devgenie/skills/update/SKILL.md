@@ -50,7 +50,7 @@ Require a JSON array with exactly one marketplace matching the discovered name a
 6. Show release notes for old < v <= new, newest first using numeric version order. When unchanged, show the current version's notes.
 Recognize version sections at level-two ## x.y.z headings with up to three leading spaces and space/tab separators, validated version grammar and only trailing spaces/tabs; other level-two headings end the section. Keep backtick and tilde fenced blocks as body text, including apparent headings; close only with the matching fence character and at least the opening length, with no trailing text beyond whitespace.
 If any version heading is duplicated, explain the duplicate and suppress all notes rather than merge them. Explain missing new/current notes, empty selected sections and missing or unreadable changelog text; these note problems do not undo a verified update.
-Only after CLI verification and marketplace discovery, say updated from old to new or already up to date at new, as applicable. Request a Claude Code restart only when the version changed.
+Only after CLI verification and marketplace discovery, say updated from old to new or already up to date at new, as applicable. Only when the version changed, tell the developer to type `/reload-plugins` in this session and add “If the DevGenie server does not reconnect, open `/mcp`, select `plugin:devgenie:devgenie-core` and choose Reconnect.”
 
 Make no project write, credential access or separate network-client call. Do not install a dependency, fetch a kit or automate a restart.
 

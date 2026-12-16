@@ -11,7 +11,7 @@
 // against the real bundled key. No network, no node_modules, no real private key. Needs bash, jq, openssl and base64.
 //   node test/guard-scaffold.mjs
 import { spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -52,12 +52,15 @@ function canonical(m) {
   return JSON.stringify("arch_sha256" in m ? [...base, m.arch_sha256] : base);
 }
 const signed = (m, key = main.privateKey) => ({ ...m, signature: sign("sha256", Buffer.from(canonical(m)), key).toString("base64") });
+// BUG-17 (0.3.29): the signature covers the hash of the rated ARCH.md, and the guard checks it against the file on disk.
+const ARCH_TEXT = "# ARCH\n\nThe rated fixture architecture.\n";
+const ARCH_SHA = createHash("sha256").update(ARCH_TEXT).digest("hex");
 function marker(scope, { legacy = false } = {}) {
   const m = {
     verdict: "PASS", independent: true, scope, grade: "B", receipt_id: "rcpt_0123456789abcdef", project: "demo",
     rated_at: "2026-10-23T10:00:00.000Z", methodology_version: "1.0", date: "2026-10-23",
   };
-  if (!legacy) m.arch_sha256 = "a".repeat(64);
+  if (!legacy) m.arch_sha256 = ARCH_SHA;
   return m;
 }
 
@@ -89,10 +92,11 @@ function pluginRoot(keys, { intakeKey = true } = {}) {
 const root = pluginRoot([main.publicKey]);
 
 // m: the gate marker (null for none); intake: the intake marker, an object or text written verbatim, or null for none.
-function guard(m, { args = [], guardPath = join(root, "scripts", "guard.sh"), intake = GOOD_INTAKE } = {}) {
+function guard(m, { args = [], guardPath = join(root, "scripts", "guard.sh"), intake = GOOD_INTAKE, arch = ARCH_TEXT } = {}) {
   const proj = join(work, `proj${n++}`);
   mkdirSync(join(proj, ".devgenie"), { recursive: true });
   if (m !== null) writeFileSync(join(proj, ".devgenie", "gate.json"), JSON.stringify(m, null, 2));
+  if (arch !== null) writeFileSync(join(proj, "ARCH.md"), arch);
   if (intake !== null) writeFileSync(join(proj, ".devgenie", "intake.json"), typeof intake === "string" ? intake : JSON.stringify(intake, null, 2));
   const r = spawnSync("bash", [guardPath.replace(/\\/g, "/"), "scaffold", ...args], { cwd: proj, encoding: "utf8" });
   return { code: r.status, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
@@ -108,7 +112,13 @@ check("valid nine-element marker unlocks (mvp)", unlocks(r, "mvp"), show(r));
 r = guard(signed(marker("production")));
 check("valid nine-element marker unlocks (production)", unlocks(r, "production"), show(r));
 r = guard(signed(marker("mvp", { legacy: true })));
-check("valid eight-element (pre-v1.9) marker unlocks", unlocks(r, "mvp"), show(r));
+check("eight-element (pre-v1.9) marker blocks: it binds no architecture (BUG-17)", blocks(r, "no architecture hash"), show(r));
+r = guard(signed(marker("mvp")), { arch: ARCH_TEXT + "An edit after the rating.\n" });
+check("ARCH.md edited after the rating blocks (BUG-17)", blocks(r, "ARCH.md changed since the gate rated it"), show(r));
+r = guard(signed(marker("mvp")), { arch: null });
+check("ARCH.md deleted after the rating blocks (BUG-17)", blocks(r, "ARCH.md is missing or empty"), show(r));
+r = guard(signed(marker("mvp")), { arch: ARCH_TEXT.replace(/\n/g, "\r\n") });
+check("the same ARCH.md with CRLF line endings still unlocks (BUG-17)", unlocks(r, "mvp"), show(r));
 
 console.log("\n[BUG-09] unsigned, edited and foreign markers block\n");
 r = guard(marker("mvp"));

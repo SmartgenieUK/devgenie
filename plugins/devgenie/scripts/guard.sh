@@ -155,6 +155,18 @@ case "$phase" in
     done
     [ -n "$have_key" ] || block "this plugin install has no gate key — reinstall the plugin."
     [ -n "$verified" ] || block "the gate result's signature does not verify — it was edited or not issued by DevGenie; re-run /devgenie:gate."
+    # BUG-17: the signature covers the hash of the architecture that was rated, so the ARCH.md on disk must still be that
+    # text. The server hashed the LF text it was sent; a Windows checkout may hold the same text with CRLF, so carriage
+    # returns are removed before hashing. A result with no hash (recorded before contract v1.9) binds no architecture.
+    want_sha="$(jq -r '.arch_sha256 // empty' .devgenie/gate.json)"
+    [ -n "$want_sha" ] || block "the gate result has no architecture hash — re-run /devgenie:gate with this plugin version (it binds the rating to ARCH.md)."
+    [ -s ARCH.md ] || block "ARCH.md is missing or empty — the gate rated an architecture that is no longer there; restore it or re-run /devgenie:gate."
+    LC_ALL=C tr -d '\015' < ARCH.md > "$tmp/arch.bin" || block "could not read ARCH.md."
+    have="$(openssl dgst -sha256 < "$tmp/arch.bin")" || block "could not hash ARCH.md with openssl."
+    have="$(printf '%s' "$have" | tr -d '\r')"; have="${have##* }"
+    case "$have" in *[!0-9a-f]*) have="" ;; esac
+    [ "${#have}" -eq 64 ] || block "could not hash ARCH.md with openssl."
+    [ "$have" = "$want_sha" ] || block "ARCH.md changed since the gate rated it — re-run /devgenie:gate on the current ARCH.md before scaffolding."
     # The scope the caller is about to request (optional second argument): an mvp result unlocks mvp only.
     want="${2:-}"
     case "$want" in
