@@ -1,0 +1,21 @@
+{
+  "name": "smartgenie-cookie-consent",
+  "displayName": "SmartGenie Cookie Consent",
+  "version": "1.0.0",
+  "description": "SmartGenie Cookie Consent for Claude Code: add a GDPR and CCPA compliant cookie banner to your site, check it is live, change its look and wording, and read your cookie scans. Sign in with the email you use for SmartGenie Cookie Consent. Get a free account at https://www.smartgenie.co.uk/smartconsent.",
+  "author": {
+    "name": "SmartGenie Ltd",
+    "url": "https://www.smartgenie.co.uk"
+  },
+  "homepage": "https://www.smartgenie.co.uk/smartconsent/docs/mcp",
+  "privacyPolicyUrl": "https://www.smartgenie.co.uk/privacy-policy#ai-assistants",
+  "license": "LicenseRef-SmartGenie-Proprietary",
+  "keywords": [
+    "cookie-consent",
+    "cookie-banner",
+    "gdpr",
+    "ccpa",
+    "privacy"
+  ],
+  "icon": ".claude-plugin/icon.png"
+}
