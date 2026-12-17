@@ -21,6 +21,16 @@ Requires **Claude Code ≥ v2.1.154** and network access — DevGenie runs again
 
 Lite is free and covers `/devgenie:setup` and `/devgenie:new`. Pro is the upgrade: it adds intake, foundation, the rating gate, scaffolding and slices, and the audit trail. Choose Pro at <https://devgenie.smartgenie.co.uk/portal> when you want it.
 
+### Already added SmartgenieUK/devgenie before?
+
+`/plugin marketplace add SmartgenieUK/smartgenie` then fails with "Cannot add marketplace "smartgenie": its source doesn't match its extraKnownMarketplaces entry". Switch without reinstalling, so DevGenie keeps its settings and sign-in:
+
+1. Open your Claude Code user settings: `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`).
+2. Under `extraKnownMarketplaces` → `smartgenie` → `source`, change `"repo": "SmartgenieUK/devgenie"` to `"repo": "SmartgenieUK/smartgenie"` and save.
+3. Run `/plugin marketplace add SmartgenieUK/smartgenie`. DevGenie stays installed; Claude Code may say some changes arrive with the next version.
+
+Do not remove the old marketplace instead: `/plugin marketplace remove` uninstalls DevGenie and deletes its saved data.
+
 ## How intake works
 
 `/devgenie:intake` runs before `/devgenie:foundation`. It checks that what you have put in `docs/inputs/` (your
