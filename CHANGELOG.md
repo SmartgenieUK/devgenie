@@ -1,5 +1,12 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.30
+
+- **Fixed: one working token ledger hook.** When `/devgenie:new` has already put an unchanged copy of its own `record-tokens.sh` in your project, `/devgenie:task` now replaces it with the task kit's copy and brings the older settings entry up to date, instead of reporting a conflict and adding nothing. `/devgenie:sessions` no longer claims the task practice wired a ledger it did not. Any copy you edited is left alone (BUG-69, BUG-25).
+- **Fixed: setting the task changes only the task name.** `/devgenie:task set` keeps the rest of your `ACTIVE TASK` line: a list bullet, bold and any words after the name stay. Every script that reads the task name ignores markup around it, so a bold line files your tokens and steps under the right name (BUG-70).
+- **Fixed: undo and uninstall keep a task block you edited.** The task install now records a fingerprint of the CLAUDE.md block it adds. `/devgenie:task uninstall` and `/devgenie:uninstall` remove the block only when it is unchanged apart from the task name; an edited block is kept whole, and you are told why. Projects installed before this version are compared with the block DevGenie served (BUG-37).
+- Run `/devgenie:task install` again in a project to pick up the new hook and readers.
+
 ## 0.3.29
 
 - **Fixed: kit files are saved exactly as DevGenie sent them.** During `/devgenie:new`, `/devgenie:raise` and `/devgenie:cac`, the plugin's new `kit-fetch` helper downloads each kit through a short-lived signed link and checks its SHA-256 and byte count before anything is installed. Claude no longer retypes kit files, so a single mistyped character can no longer corrupt a kit, and installs use fewer tokens. Needs Node. If the helper is missing, `/devgenie:new` stops and asks you to update the plugin (BUG-67).

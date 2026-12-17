@@ -43,7 +43,7 @@ function activeTask() {
     if (e.code === "ENOENT") return null;
     throw e;
   }
-  return /ACTIVE TASK( POINTER)?:[ \t]*(\S+)/i.exec(text)?.[2] ?? null;
+  return /ACTIVE TASK( POINTER)?:[ \t]*([A-Za-z0-9._-]+)/i.exec(text)?.[2] ?? null;
 }
 
 function statusSnapshot() {

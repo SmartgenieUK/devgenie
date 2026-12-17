@@ -5,13 +5,43 @@
 // .devgenie/tasks.jsonl, one line per task: { task, sessions, total_billed, first_ts, last_ts }.
 // It is rebuilt from the ledger every time, so it cannot drift. It holds counts and token totals only, and
 // nothing in it leaves the machine.
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The one pattern every consumer uses to read the pointer: the first match in CLAUDE.md wins. */
 // The value must start on the same line as the label, as it does for the shell ledger hook's line-based grep.
-export const POINTER_RE = /ACTIVE TASK( POINTER)?:[ \t]*(\S+)/i;
+// The name ends at the first character that is not a task-name character, so a bullet or bold markup around the line is not part of it.
+export const POINTER_RE = /ACTIVE TASK( POINTER)?:[ \t]*([A-Za-z0-9._-]+)/i;
+
+export const BLOCK_START = "<!-- task-pointer:start -->";
+export const BLOCK_END = "<!-- task-pointer:end -->";
+// sha256 of each claude-block.md DevGenie has served, with CRLF read as LF and the task name masked (see blockSha).
+// An install record from before block_sha existed is compared with these.
+export const KNOWN_BLOCK_SHA = new Set([
+  "6528294bbd2c5eff66015e8b8a3d1bba706b23dd916bf263d93aed7ddac9b867",
+  "03a05a8f83340f19fe5d735b1d95d24e8cf4e3e4df143135a22fe6e381691c68",
+]);
+
+/** The block's text from its start marker to its end marker, or null when either marker is missing or they are out of order. */
+export function blockText(md) {
+  const a = md.indexOf(BLOCK_START);
+  const b = md.indexOf(BLOCK_END);
+  return a === -1 || b < a ? null : md.slice(a, b + BLOCK_END.length);
+}
+
+/** The fingerprint of a block: CRLF read as LF and the first task name masked, so changing the task is not an edit. */
+export function blockSha(text) {
+  const masked = text.replace(/\r\n/g, "\n").replace(POINTER_RE, (m, _p, name) => m.slice(0, m.length - name.length) + "TASK");
+  return createHash("sha256").update(masked).digest("hex");
+}
+
+/** True when the block still matches what was installed: the recorded fingerprint, else (an older record) a served version. */
+export function blockUnedited(text, recorded) {
+  const sha = blockSha(text);
+  return typeof recorded === "string" ? sha === recorded : KNOWN_BLOCK_SHA.has(sha);
+}
 
 /** The off switch: DEVGENIE_TASK_POINTER=off in the environment, or the file .devgenie/task-pointer.off in the project. */
 export function isOff(dir) {

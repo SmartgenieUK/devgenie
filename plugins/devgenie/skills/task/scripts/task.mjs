@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { POINTER_RE, readPointer, writeReport } from "./task-report.mjs";
+import { POINTER_RE, blockSha, blockText as blockOf, blockUnedited, readPointer, writeReport } from "./task-report.mjs";
 
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HOOK_FILES = ["check-pointer.mjs", "task-report.mjs", "record-tokens.sh"];
@@ -47,6 +47,18 @@ const warning = (cause) => [
 const POINTER_CMD = 'node "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-pointer.mjs"';
 const LEDGER_CMD = 'sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/record-tokens.sh"';
 const OLD_LEDGER_CMD = 'bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/record-tokens.sh"';
+const BARE_LEDGER_CMD = "${CLAUDE_PROJECT_DIR}/.claude/hooks/record-tokens.sh"; // the first served entry: no shell form, an empty args list, no timeout
+// sha256 (CRLF read as LF) of every record-tokens.sh body DevGenie has served in a scaffold: the five versions of
+// methodology/scaffold-files/new/record-tokens.sh, and the older body scaffold-bootstrap.md embedded before the files were served in files[].
+// A project's copy that matches one of these is unedited, so the skill's own hook may replace it; any other body is the developer's.
+const SCAFFOLD_SHA = new Set([
+  "dd8b70ab3421593291b9fd0b14e05e6a2938e84d3aaa2fda230420ec02a1895c",
+  "9b0730cf0af429b8d836aa7e6d5319240313d4c490962f7cf57c52d8b93da954",
+  "37df4364fec681cf0306683aece74c9ba7fe1ec2db5c979e9f37d5918a6a4032",
+  "977bb792510aa25252ced8b126e874bde9483d86c2aa3274f25b616e24ca0d3a",
+  "6ed71ff9a6b635fdd3d8c7c49ef56a63b5ed42f4a02c6a71bd8ada5b40953ef3",
+  "9574e26cb5f8d37d973b89ec63d8d07b6e81cc64a277ac7e6e8b923a5e3a00ee",
+]);
 
 const proj = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const path = (...p) => join(proj, ...p);
@@ -145,6 +157,7 @@ async function install(kitDir, carryOn) {
   const claudeMd = readText(path("CLAUDE.md")) ?? "";
   if (claudeMd.includes(START)) {
     manifest.block = prior.block === true;
+    if (manifest.block && prior.block_sha !== undefined) manifest.block_sha = prior.block_sha;
     done.push("CLAUDE.md: the block is already there");
   }
   else if (POINTER_RE.test(claudeMd)) done.push("CLAUDE.md: an ACTIVE TASK line already exists, so the block was not added (task.mjs set tidies that line)");
@@ -153,11 +166,13 @@ async function install(kitDir, carryOn) {
     writeFileSync(path("CLAUDE.md"), claudeMd + (claudeMd && !claudeMd.endsWith("\n\n") ? (claudeMd.endsWith("\n") ? "\n" : "\n\n") : "") + block);
     written.add("CLAUDE.md");
     manifest.block = true;
+    manifest.block_sha = blockSha(blockOf(block));
     done.push("CLAUDE.md: added the Active task block");
   }
 
   // 2. The hook scripts, copied into the project. A file that is already there and different is never overwritten.
   const conflicts = new Set(); // hook files a different file is already in the way of
+  let scaffoldHook = false; // the project's record-tokens.sh is the skill's own and was put there by the scaffold, not by this skill
   mkdirSync(path(".claude", "hooks"), { recursive: true });
   for (const f of HOOK_FILES) {
     const dest = path(".claude", "hooks", f);
@@ -169,12 +184,18 @@ async function install(kitDir, carryOn) {
       done.push(`.claude/hooks/${f}: added`);
     } else if (sameText(readFileSync(dest), readFileSync(src))) {
       if (prior.files?.[f]) manifest.files[f] = prior.files[f];
+      else if (f === "record-tokens.sh") scaffoldHook = true;
       done.push(`.claude/hooks/${f}: already there`);
     } else if (owns(prior.files?.[f], readFileSync(dest))) { // rule: refresh-unedited (our own older copy, unchanged since install, is brought up to date)
       copyLF(src, dest);
       written.add(`.claude/hooks/${f}`);
       manifest.files[f] = sha(dest);
       done.push(`.claude/hooks/${f}: updated`);
+    } else if (f === "record-tokens.sh" && SCAFFOLD_SHA.has(sha(dest))) { // rule: adopt-unedited-scaffold-hook: the scaffold wired it, so it is not recorded as ours
+      copyLF(src, dest);
+      written.add(`.claude/hooks/${f}`);
+      scaffoldHook = true;
+      done.push(`.claude/hooks/${f}: updated (an unchanged scaffold copy was replaced by the skill's own)`);
     } else {
       conflicts.add(f);
       done.push(`.claude/hooks/${f}: left as it is (a different file is already there)`);
@@ -188,6 +209,15 @@ async function install(kitDir, carryOn) {
   if (!conflicts.has("record-tokens.sh") && ownedOldLedger) {
     for (const h of entriesOf(settings, "SessionEnd")) {
       if (h.command === OLD_LEDGER_CMD) { h.command = LEDGER_CMD; migratedLedger = true; }
+    }
+  }
+
+  // An unchanged scaffold hook comes with the scaffold's entry, or DevGenie's two older shapes of it. Rewrite those, and only those,
+  // to the current entry. The rewritten entry is not added to the manifest: the scaffold wired it, so uninstall leaves it.
+  if (scaffoldHook) {
+    for (const h of entriesOf(settings, "SessionEnd")) {
+      const older = (h.command === BARE_LEDGER_CMD && (h.args === undefined || (Array.isArray(h.args) && h.args.length === 0))) || h.command === OLD_LEDGER_CMD;
+      if (older) { delete h.args; h.command = LEDGER_CMD; h.timeout = 30; done.push(".claude/settings.json: an older ledger entry was brought up to date"); }
     }
   }
 
@@ -208,7 +238,9 @@ async function install(kitDir, carryOn) {
     done.push(`.claude/settings.json: no session-start entry was added, because a different ${pointerBlocked.join(" and ")} is in the way. Move or remove it, then run install again.`);
   } else wire("SessionStart", POINTER_CMD, 10);
   if (conflicts.has("record-tokens.sh")) {
-    done.push(".claude/settings.json: no session-end entry was added, because a different record-tokens.sh is in the way (an older ledger hook files an absent pointer as 'unattributed' and does not refresh the report until the next session starts). The session-start check is unaffected.");
+    const wired = entriesOf(settings, "SessionEnd").some((h) => /record-tokens/.test(typeof h.command === "string" ? h.command : "") || ledgerArgs(h.args));
+    done.push(`.claude/settings.json: ${wired ? "a different record-tokens.sh is in the way, so it was left as it is and the existing session-end ledger entry stays wired to it" : "no session-end entry was added, because a different record-tokens.sh is in the way"}. That file differs from the one DevGenie ships, so whether it has the off switch and the report refresh cannot be told; the session-start check is unaffected.`);
+    done.push(`Run \`diff -u .claude/hooks/record-tokens.sh ${join(SKILL_DIR, "scripts", "record-tokens.sh")}\`, show the developer its output and say this file differs from the one DevGenie ships, then ask the developer before replacing anything. To replace it they move it aside and run install again. Until they answer, change nothing.`);
   } else if (entriesOf(settings, "SessionEnd").some((h) => (/record-tokens/.test(typeof h.command === "string" ? h.command : "") || ledgerArgs(h.args)) && h.command !== LEDGER_CMD)) {
     done.push(".claude/settings.json: a ledger hook is already wired, so none was added (an older one files an absent pointer as 'unattributed' and does not refresh the report until the next session starts)");
   } else {
@@ -285,9 +317,13 @@ async function uninstall() {
     const a = md.indexOf(START);
     const b = md.indexOf(END);
     if (a !== -1 && b > a) {
-      const out = (md.slice(0, a).replace(/\n+$/, "\n") + md.slice(b + END.length).replace(/^\n/, "")).replace(/^\n+$/, "");
-      writeFileSync(path("CLAUDE.md"), out);
-      say("CLAUDE.md: removed the Active task block");
+      if (!blockUnedited(blockOf(md), m.block_sha)) {
+        say("CLAUDE.md: kept the Active task block (it was edited since install, so it stays; delete it by hand if you no longer want it)");
+      } else {
+        const out = (md.slice(0, a).replace(/\n+$/, "\n") + md.slice(b + END.length).replace(/^\n/, "")).replace(/^\n+$/, "");
+        writeFileSync(path("CLAUDE.md"), out);
+        say("CLAUDE.md: removed the Active task block");
+      }
     }
   }
   if ((m.settings ?? []).length) {
@@ -320,8 +356,9 @@ function set(name) {
   }
   const md = readText(path("CLAUDE.md"));
   if (md === null || !POINTER_RE.test(md)) refuse("CLAUDE.md has no ACTIVE TASK line. Run: node task.mjs install");
-  // The whole line becomes the plain pointer: a bold or decorated line would put its markup into the ledger's task.
-  writeFileSync(path("CLAUDE.md"), md.replace(/^.*ACTIVE TASK( POINTER)?:[ \t]*\S+.*$/im, () => `ACTIVE TASK: ${name}`));
+  // Only the name changes: a bullet, bold markup or words around it stay. The scaffold's placeholder after "none" goes with the old name.
+  const pointer = new RegExp(`${POINTER_RE.source}( yet - set by the first build)?`, "i");
+  writeFileSync(path("CLAUDE.md"), md.replace(pointer, (m, _p, old, placeholder = "") => m.slice(0, m.length - old.length - placeholder.length) + name));
   say(`ACTIVE TASK: ${name}`);
 }
 

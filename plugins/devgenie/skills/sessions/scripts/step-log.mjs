@@ -12,7 +12,7 @@ if (args.length !== 2 || args.some((v) => !v.trim())) {
   process.exitCode = 1;
 } else if (process.env.DEVGENIE_SESSIONS !== "off" && !existsSync(join(project, ".devgenie/sessions.off"))) {
   let task = "unattributed";
-  try { task = readFileSync(join(project, "CLAUDE.md"), "utf8").match(/ACTIVE TASK(?: POINTER)?:[ \t]*(\S+)/i)?.[1] ?? task; }
+  try { task = readFileSync(join(project, "CLAUDE.md"), "utf8").match(/ACTIVE TASK(?: POINTER)?:[ \t]*([A-Za-z0-9._-]+)/i)?.[1] ?? task; }
   catch { /* A project without a readable pointer remains unattributed. */ }
   const [step, outcome] = args;
   let appendEvent;

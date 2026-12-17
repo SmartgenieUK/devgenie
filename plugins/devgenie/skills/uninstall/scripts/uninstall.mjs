@@ -7,6 +7,7 @@ import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } f
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { CREATED_PATHS, info, protectedPath, readProjects } from "./projects.mjs";
+import { blockText, blockUnedited } from "../../task/scripts/task-report.mjs";
 
 const SETTINGS = ".claude/settings.json";
 const STAGED = [
@@ -112,6 +113,7 @@ function readRecords(p) {
       }
       if (name === "task") {
         booleans(r, ["block"]);
+        if (r.block_sha !== undefined && !hashOk(r.block_sha)) refuse("An install record has an invalid block fingerprint.");
         if (!Array.isArray(r.settings) || r.settings.some((s) => !plain(s) || typeof s.event !== "string" || typeof s.command !== "string")) refuse("Unexpected task settings record.");
       } else if (name === "sessions") {
         booleans(r, ["hook_added", "statusline_added", "settings_created"]);
@@ -320,8 +322,11 @@ function projectPlan(p, data, nodes) {
       const md = text("CLAUDE.md"), start = "<!-- task-pointer:start -->", end = "<!-- task-pointer:end -->";
       const a = md.indexOf(start), b = md.indexOf(end);
       if (a !== -1 && b > a) {
-        write("CLAUDE.md", (md.slice(0, a).replace(/\n+$/, "\n") + md.slice(b + end.length).replace(/^\n/, "")).replace(/^\n+$/, ""));
-        notice("removes: CLAUDE.md task block between its markers (any edit you made inside the markers goes too)");
+        if (!blockUnedited(blockText(md), r.task.block_sha)) notice("keeps: CLAUDE.md task block (you edited it, so it stays; delete it by hand if you no longer want it)");
+        else {
+          write("CLAUDE.md", (md.slice(0, a).replace(/\n+$/, "\n") + md.slice(b + end.length).replace(/^\n/, "")).replace(/^\n+$/, ""));
+          notice("removes: CLAUDE.md task block between its markers");
+        }
       }
     }
     if (r.task.settings.length) {
@@ -691,7 +696,7 @@ async function main() {
     say("Sign out in a terminal of your own with claude mcp logout plugin:devgenie:devgenie-core before confirming removal, while the plugin is still installed. /mcp shows the connection. Plugin releases 0.3.9 to 0.3.23 also kept a saved sign-in in ~/.devgenie/auth/; you may delete that folder yourself.");
   }
   say("Saved records have limits: overwritten original bytes cannot be restored; a pre-existing identical starter is removed under the disclosed comparison rule.");
-  say("Listed-name staged kit files go even if edited; unknown names stay. Task-block edits inside its markers go too, and neighbouring whitespace may change.");
+  say("Listed-name staged kit files go even if edited; unknown names stay. A task block you edited stays; an unedited one is removed, and neighbouring whitespace may change.");
   say("left: ~/.claude/settings.json (a possible retained project status line; user settings were not inspected)");
   const store = readProjects(), list = store.data;
   const candidates = [process.env.CLAUDE_PROJECT_DIR || process.cwd(), ...opts.also];
