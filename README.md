@@ -1,7 +1,8 @@
 # DevGenie — Claude Code plugin
 
-> This repository is the self-hosted **marketplace** for **DevGenie**, a governed, spec-first AI
-> software-delivery plugin for Claude Code. Proprietary — see the license.
+> This repository holds **DevGenie**, a governed, spec-first AI software-delivery plugin for Claude Code.
+> Install it from SmartGenie's company marketplace, [SmartgenieUK/smartgenie](https://github.com/SmartgenieUK/smartgenie).
+> Proprietary — see the license.
 
 ## Get started
 
@@ -9,7 +10,7 @@
 2. Install the plugin:
 
    ```
-   /plugin marketplace add SmartgenieUK/devgenie
+   /plugin marketplace add SmartgenieUK/smartgenie
    /plugin install devgenie@smartgenie
    ```
 
