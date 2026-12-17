@@ -19,8 +19,9 @@ of their own, with the Claude Code command the plan prints, before confirming re
 The script does not sign out for them. Never read, print or touch their sign-in token.
 
 Explain the restoration limits shown by the plan. Edited starter files are kept
-and reported as `kept: <path> (differs from the DevGenie original)`. The task block,
-including any edits inside its markers, and the explicitly named staged kit files
+and reported as `kept: <path> (differs from the DevGenie original)`. An unedited task
+block goes, but a task block you edited is kept whole and reported as
+`keeps: CLAUDE.md task block`. The explicitly named staged kit files
 will go, even if edited. Unknown staged file names stay. Saved records cannot
 restore overwritten original bytes or distinguish a pre-existing identical starter
 from one added during setup. The account remains.

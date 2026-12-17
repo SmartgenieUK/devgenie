@@ -28,8 +28,8 @@ if [ -z "$session" ]; then session="unknown"; fi
 # Every optional lookup below ends in `|| true`. A grep that matches
 # nothing can fail a lookup, and a failed command substitution in an assignment exits the script,
 # so a project with no CLAUDE.md would record nothing instead of recording `none`.
-task=$(grep -ioE 'ACTIVE TASK( POINTER)?:[[:space:]]*[^[:space:]]+' "$proj/CLAUDE.md" 2>/dev/null \
-        | grep -oE "[^[:space:]]+$" | head -n1 || true)
+task=$(grep -ioE 'ACTIVE TASK( POINTER)?:[[:space:]]*[A-Za-z0-9._-]+' "$proj/CLAUDE.md" 2>/dev/null \
+        | grep -oE "[A-Za-z0-9._-]+$" | head -n1 || true)
 task="${task:-none}"
 
 # user_email is a PROXY and is named as one: optional ~/.devgenie/config.json override, then

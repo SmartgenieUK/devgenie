@@ -19,7 +19,7 @@ If it prints nothing, Node is absent. Say these two sentences as written:
 > The close is not recorded on this machine because Node is not available on this session's PATH.
 > The task pointer operation is not available; the task pointer is unchanged.
 
-When Node is absent, use Read on the project's `CLAUDE.md`. Accept `ACTIVE TASK:` or `ACTIVE TASK POINTER:` case-insensitively, horizontal whitespace then the first non-whitespace token. Explain no pointer, a missing file or an actual read failure honestly. Run this separate read-only command:
+When Node is absent, use Read on the project's `CLAUDE.md`. Accept `ACTIVE TASK:` or `ACTIVE TASK POINTER:` case-insensitively, horizontal whitespace then the task name: the first run of letters, digits, `.`, `_` and `-`, which ends at the first other character, so markup such as `**` after it is not part of the name. Explain no pointer, a missing file or an actual read failure honestly. Run this separate read-only command:
 
 ```sh
 GIT_OPTIONAL_LOCKS=0 git status --porcelain -z --untracked-files=all

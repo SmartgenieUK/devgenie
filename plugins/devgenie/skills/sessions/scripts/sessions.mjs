@@ -198,7 +198,7 @@ async function install(carryOn, useOurs = false) {
     writeJson(SETTINGS, settings);
   }
   say(entries(settings).some((h) => /record-tokens/.test(typeof h.command === "string" ? h.command : "") || ledgerArgs(h.args))
-    ? "the token log from the task practice is already wired and is reused"
+    ? "a token log is already wired and is reused"
     : "no token log is wired, run /devgenie:task to add one; the session log works without it");
   if (probe) { // carried on without fixing: no record anywhere, and the developer is told what uninstall will leave
     say("Installed without an ownership record. /devgenie:uninstall will not remove these:");

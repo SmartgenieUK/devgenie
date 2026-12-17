@@ -45,7 +45,7 @@ task=""
 if [ -e CLAUDE.md ] || [ -L CLAUDE.md ]; then
   { [ -f CLAUDE.md ] && [ -r CLAUDE.md ]; } || refuse "CLAUDE.md exists but cannot be read"
   rc=0
-  line="$(grep -ioE 'ACTIVE TASK( POINTER)?:[[:space:]]*[^ ]+' CLAUDE.md)" || rc=$?
+  line="$(grep -ioE 'ACTIVE TASK( POINTER)?:[[:space:]]*[A-Za-z0-9._-]+' CLAUDE.md)" || rc=$?
   [ "$rc" -le 1 ] || refuse "CLAUDE.md exists but cannot be read"
   if [ "$rc" -eq 0 ]; then
     task="$(printf '%s\n' "$line" | head -n 1 | sed -E 's/.*:[[:space:]]*//')"
