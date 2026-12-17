@@ -23,13 +23,15 @@ Lite is free and covers `/devgenie:setup` and `/devgenie:new`. Pro is the upgrad
 
 ### Already added SmartgenieUK/devgenie before?
 
-`/plugin marketplace add SmartgenieUK/smartgenie` then fails with "Cannot add marketplace "smartgenie": its source doesn't match its extraKnownMarketplaces entry". Switch without reinstalling, so DevGenie keeps its settings and sign-in:
+`/plugin marketplace add SmartgenieUK/smartgenie` then fails with "Cannot add marketplace "smartgenie": its source doesn't match its extraKnownMarketplaces entry". Remove the old one and reinstall:
 
-1. Open your Claude Code user settings: `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`).
-2. Under `extraKnownMarketplaces` → `smartgenie` → `source`, change `"repo": "SmartgenieUK/devgenie"` to `"repo": "SmartgenieUK/smartgenie"` and save.
-3. Run `/plugin marketplace add SmartgenieUK/smartgenie`. DevGenie stays installed; Claude Code may say some changes arrive with the next version.
+```
+/plugin marketplace remove smartgenie
+/plugin marketplace add SmartgenieUK/smartgenie
+/plugin install devgenie@smartgenie
+```
 
-Do not remove the old marketplace instead: `/plugin marketplace remove` uninstalls DevGenie and deletes its saved data.
+Then sign in again: run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate**.
 
 ## How intake works
 
