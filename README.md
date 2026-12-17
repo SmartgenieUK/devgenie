@@ -33,6 +33,8 @@ Lite is free and covers `/devgenie:setup` and `/devgenie:new`. Pro is the upgrad
 
 Then sign in again: run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate**.
 
+If `remove` says the marketplace is not found and `add` still fails with "its source doesn't match its extraKnownMarketplaces entry", open `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`), delete the `smartgenie` entry under `extraKnownMarketplaces`, save, and run the add again.
+
 ## How intake works
 
 `/devgenie:intake` runs before `/devgenie:foundation`. It checks that what you have put in `docs/inputs/` (your
