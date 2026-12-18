@@ -193,6 +193,24 @@ function ownStagePrefix(file, bytes, next, report, name, status) {
   return true;
 }
 
+/** Several briefs may be issued at once, so two `set` commands can overlap. Each holds .devgenie/briefs.lock (a folder,
+ *  created atomically) from its first read to its last write; the other waits up to 10 seconds, so no status change
+ *  made through `set` is lost. A lock left by a killed command is never taken over: the message says to remove it. */
+function lockBriefs() {
+  const lock = join(".devgenie", "briefs.lock");
+  if (!insideProject(lock)) fail(`refused path outside the project: ${lock}`);
+  mkdirSync(dirname(lock), { recursive: true });
+  const giveUp = Date.now() + 10000;
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      if (Date.now() > giveUp) fail(`another briefs command holds ${lock}: try again, or remove that folder if no command is running`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  process.on("exit", () => { try { rmdirSync(lock); } catch { /* already gone */ } }); // fail() exits, so release on exit
+}
+
 function set(brief, status) {
   if (!brief || !STATUSES.includes(status)) fail(`usage: set <brief> <${STATUSES.join("|")}>`, 2);
   const name = basename(brief).replace(/\.md$/, "");
@@ -205,6 +223,7 @@ function set(brief, status) {
   if (!existsSync(indexFile)) fail("docs/briefs/INDEX.md is missing: run /devgenie:coarch first");
   if (!existsSync(briefFile)) fail(`no brief docs/briefs/${name}.md`);
 
+  lockBriefs(); // rule: set-lock
   const statusLine = /^Status: ([^\r\n]*)/m;
   const text = readFileSync(briefFile, "utf8");
   const current = statusLine.exec(text);
@@ -212,9 +231,7 @@ function set(brief, status) {
   const index = readFileSync(indexFile, "utf8");
   const line = new RegExp(`^- ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\| [^|\\r\\n]*\\|`, "m");
   if (!line.test(index)) fail(`${name} is not listed in docs/briefs/INDEX.md: add its line first`);
-  // One brief is issued at a time: finish the open loop before starting the next.
-  const other = [...index.matchAll(/^- (\S+) *\| *issued *\|/gm)].map((m) => m[1]).find((n) => n !== name); // rule: issued-column
-  if (status === "issued" && other) fail(`${other} is already issued: it must be returned, accepted or rejected before ${name} is issued`);
+  const others = [...index.matchAll(/^- (\S+) *\| *issued *\|/gm)].map((m) => m[1]).filter((n) => n !== name); // rule: issued-column
   const report = existsSync(REPORT) ? readFileSync(REPORT, "utf8") : "";
   let newest;
   for (const line of report.split("\n")) {
@@ -225,6 +242,9 @@ function set(brief, status) {
     console.log(`${name} is already ${status}; nothing changed`);
     return;
   }
+
+  // Any number of briefs may be issued at once; say which others are in flight (a note, not a refusal).
+  if (status === "issued" && others.length) console.log(`note: ${others.join(", ")} also issued`);
 
   // Replacements go through functions so a "$" in a name is literal; [^\r\n] keeps a CRLF file's line endings.
   const base = report && !report.endsWith("\n") ? report + "\n" : report; // rule: report-separator

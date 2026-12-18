@@ -1,5 +1,9 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.31
+
+- **Changed: a project can issue more than one brief at a time.** `briefs set NNN-short-name issued` no longer refuses while another brief is issued; it prints one line naming the others. Keep parallel briefs' owned paths apart. `briefs set` now takes a short lock so two status changes made at once are both kept. A builder started without a brief name while several are issued lists them and asks which. The architect is told to add every parallel brief's index line before issuing the first and not to edit the index by hand while a builder works (CR-270).
+
 ## 0.3.30
 
 - **Fixed: one working token ledger hook.** When `/devgenie:new` has already put an unchanged copy of its own `record-tokens.sh` in your project, `/devgenie:task` now replaces it with the task kit's copy and brings the older settings entry up to date, instead of reporting a conflict and adding nothing. `/devgenie:sessions` no longer claims the task practice wired a ledger it did not. Any copy you edited is left alone (BUG-69, BUG-25).
