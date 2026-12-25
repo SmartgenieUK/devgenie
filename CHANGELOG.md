@@ -1,5 +1,11 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.32
+
+- **Changed: DevGenie is ready for Claude Code's plugin directory.** The plugin now carries its own icon, a link to SmartGenie's privacy policy (https://www.smartgenie.co.uk/privacy-policy) and declares the one network host its DevGenie server connection uses, `devgenie.smartgenie.co.uk`.
+- **Changed: a plainer description.** The plugin and marketplace listings now say what the gate does today: it checks your architecture against a fixed rule on DevGenie's server. Token metering runs on your machine, and gate decisions are kept as a signed record.
+- **Changed: DevGenie's status line is yours only.** `/devgenie:sessions` now adds the status line to your project's `.claude/settings.local.json`, never the shared `.claude/settings.json`, so a teammate's own status line is never hidden; an older install's line moves there when you run it again. If git would otherwise commit that file, it is excluded in this clone only; a local settings file your team commits is left alone. `/devgenie:uninstall` removes the line from there.
+
 ## 0.3.31
 
 - **Changed: a project can issue more than one brief at a time.** `briefs set NNN-short-name issued` no longer refuses while another brief is issued; it prints one line naming the others. Keep parallel briefs' owned paths apart. `briefs set` now takes a short lock so two status changes made at once are both kept. A builder started without a brief name while several are issued lists them and asks which. The architect is told to add every parallel brief's index line before issuing the first and not to edit the index by hand while a builder works (CR-270).
