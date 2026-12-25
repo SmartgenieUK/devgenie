@@ -1,8 +1,8 @@
 {
   "name": "devgenie",
   "displayName": "DevGenie",
-  "version": "0.3.31",
-  "description": "DevGenie - Governed, spec-first AI software delivery for Claude Code: an independent server-side rating gate, per-task token metering, premium templates, an audit-grade decision trail and AI-spend chargeback. AgentDev (Tier-2) adds the same governance for building your own agents and prompts, rated and audited server-side. Sign in with your SmartGenie account in the browser; plans at https://devgenie.smartgenie.co.uk/portal. Requires Claude Code v2.1.154 or later and network access.",
+  "version": "0.3.32",
+  "description": "DevGenie - Governed, spec-first AI software delivery for Claude Code: a gate that checks your architecture against a fixed rule on DevGenie's server, per-task token metering on your machine, premium templates and a signed record of gate decisions. AgentDev (Tier-2) adds the same for building your own agents and prompts. Sign in with your SmartGenie account in the browser; plans at https://devgenie.smartgenie.co.uk/portal. Requires Claude Code v2.1.154 or later and network access.",
   "author": {
     "name": "SmartGenie Ltd",
     "email": "sachin@smartgenie.co.uk",
@@ -11,6 +11,12 @@
   "homepage": "https://smartgenie.co.uk/devgenie",
   "repository": "https://github.com/SmartgenieUK/devgenie",
   "license": "LicenseRef-SmartGenie-Proprietary",
+  "privacyPolicyUrl": "https://www.smartgenie.co.uk/privacy-policy",
+  "network": {
+    "hosts": [
+      "devgenie.smartgenie.co.uk"
+    ]
+  },
   "keywords": [
     "devgenie",
     "spec-driven-development",

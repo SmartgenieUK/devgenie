@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { CREATED_PATHS, info, protectedPath, readProjects } from "./projects.mjs";
 import { blockText, blockUnedited } from "../../task/scripts/task-report.mjs";
 
-const SETTINGS = ".claude/settings.json";
+const SETTINGS = ".claude/settings.json", LOCAL_SETTINGS = ".claude/settings.local.json";
 const STAGED = [
   ".devgenie/kit/task/claude-block.md",
   ".devgenie/kit-incoming/test/files/TESTING.md",
@@ -69,7 +69,7 @@ function jsonAt(p, name) {
 function readRecords(p) {
   const records = {}, names = new Map();
   const add = (name, directory = false) => { validPath(name); names.set(name, directory); };
-  for (const name of [SETTINGS, "CLAUDE.md", ...LEFTOVERS, ...STAGED, ...BUILT, "metrics/token-ledger.jsonl"]) add(name);
+  for (const name of [SETTINGS, LOCAL_SETTINGS, "CLAUDE.md", ...LEFTOVERS, ...STAGED, ...BUILT, "metrics/token-ledger.jsonl"]) add(name);
   for (const name of [".devgenie", ".claude", ".claude/hooks", ...FIXED_DIRS]) add(name, true);
   add(".claude/settings.json.tmp-" + process.pid);
   add(".devgenie/cac.install.json.tmp-" + process.pid);
@@ -117,6 +117,7 @@ function readRecords(p) {
         if (!Array.isArray(r.settings) || r.settings.some((s) => !plain(s) || typeof s.event !== "string" || typeof s.command !== "string")) refuse("Unexpected task settings record.");
       } else if (name === "sessions") {
         booleans(r, ["hook_added", "statusline_added", "settings_created"]);
+        if (["statusline_local", "local_created"].some((k) => k in r && typeof r[k] !== "boolean")) refuse("An install record has an unexpected flag.");
       } else {
         booleans(r, ["config_created", "settings_created", "hook_added"]);
         const config = ".devgenie/" + (name === "test" ? "test-gate" : "cac") + ".json";
@@ -405,6 +406,8 @@ function projectPlan(p, data, nodes) {
     for (const dir of [...r.cac.directories].sort(deepest)) emptyDirectory(dir);
   }
   if (r.sessions) {
+    const statuses = [{ type: "command", command: 'sh "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.sh"' },
+      { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' }];
     if (has(SETTINGS) && (r.sessions.hook_added || r.sessions.statusline_added)) {
       const obj = settings();
       if (r.sessions.hook_added) {
@@ -415,10 +418,19 @@ function projectPlan(p, data, nodes) {
         if (r.sessions.end_created && obj.hooks?.SessionEnd?.length === 0) delete obj.hooks.SessionEnd;
         if (r.sessions.hooks_created && obj.hooks && !Object.keys(obj.hooks).length) delete obj.hooks;
       }
-      const statuses = [{ type: "command", command: 'sh "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.sh"' },
-        { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' }];
       if (r.sessions.statusline_added && statuses.some((status) => same(obj.statusLine, status))) delete obj.statusLine;
       saveSettings(obj, "sessions", r.sessions.settings_created);
+    }
+    // The status line lives in the developer's own local settings; only an unchanged DevGenie line goes.
+    if (r.sessions.statusline_local && has(LOCAL_SETTINGS)) {
+      let obj;
+      try { obj = JSON.parse(text(LOCAL_SETTINGS)); } catch { refuse("The local project settings are not valid JSON."); }
+      if (!plain(obj)) refuse("The local project settings have an uncheckable shape.");
+      if (same(obj.statusLine, statuses[0])) {
+        delete obj.statusLine;
+        if (r.sessions.local_created && !Object.keys(obj).length) remove(LOCAL_SETTINGS);
+        else { write(LOCAL_SETTINGS, formatted(obj)); notice("removes: " + LOCAL_SETTINGS + " sessions status line"); }
+      } else notice("kept: " + LOCAL_SETTINGS + " status line (differs from the DevGenie original)");
     }
     for (const [file, hash] of Object.entries(r.sessions.files)) owned(file, hash);
     remove(".devgenie/sessions.install.json");
