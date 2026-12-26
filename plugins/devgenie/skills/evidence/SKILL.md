@@ -1,7 +1,7 @@
 ---
 name: evidence
 description: "Switches the DevGenie evidence gate on or off for the current project: fetches the gate from the DevGenie server, installs it as local hooks that make Claude cite the file and lines behind what it writes about the project, and logs each refused write to a local report. Use when the developer runs /devgenie:evidence or asks to turn the evidence gate on or off."
-allowed-tools: [Bash, Write, "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
+allowed-tools: [Bash, Write, "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:evidence: the evidence gate

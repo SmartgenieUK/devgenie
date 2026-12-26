@@ -26,6 +26,7 @@ const RECORD = join(dg, "cac.install.json");
 const CONFIG = join(dg, "cac.json");
 const KIT = join(dg, "kit", "cac");
 const INCOMING = join(dg, "kit-incoming", "cac");
+const PROCESS_RECORD = join(KIT, ".installed.json"); // what /devgenie:new's served composition installed for cac
 const HANDLER = { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/cac-hook.mjs"], timeout: 10 };
 const USAGE = "usage: node install.mjs --kit <dir> [--no-hook] [--without-ownership-record] | --undo | --check-paths <path>...";
 const OWNERSHIP_PRACTICE = "cac";
@@ -338,11 +339,25 @@ async function main() {
   // The checker records refusals through the shared library, copied beside it under this practice's own name (the test practice owns .devgenie/local-records.mjs).
   const decisions = [];
 
+  // A file /devgenie:new's composition recorded is DevGenie's: unedited, it stays under that record.
+  let composed = {};
+  guardProjectPath(PROCESS_RECORD);
+  try {
+    const m = JSON.parse(readFileSync(PROCESS_RECORD, "utf8"));
+    if (plain(m) && m.practice === "cac" && plain(m.files)) composed = m.files;
+  } catch { /* absent or unreadable: no file is DevGenie's by this record */ }
+  const composedSha = (path) => plain(composed[path]) && composed[path].state === "complete" && hashOk(composed[path].sha) && ownedFilePath(path) ? composed[path].sha : null;
+
   /** Only absent or owned, unedited outputs may be written. Identical foreign files stay foreign. */
   function decide(absolute, bytes, kind) {
     guardProjectPath(absolute);
     const path = rel(absolute);
-    if (!existsSync(absolute)) { decisions.push({ absolute, path, bytes, action: "created" }); return; }
+    if (!existsSync(absolute)) {
+      // A file the /devgenie:new setup recorded stays that setup's: cac does not recreate and claim it.
+      if (!record.files[path] && composedSha(path)) die("The /devgenie:new setup installed " + path + " and it is now missing; run that setup again to restore it. Nothing was changed.");
+      decisions.push({ absolute, path, bytes, action: "created" });
+      return;
+    }
     const current = readFileSync(absolute);
     if (sameText(current, bytes)) { decisions.push({ absolute, path, bytes, action: "unchanged" }); return; }
     if (owns(record.files[path], current)) {
@@ -350,7 +365,11 @@ async function main() {
       decisions.push({ absolute, path, bytes, action: "updated" });
       return;
     }
-    const why = record.files[path] ? "changed since install" : "not installed by DevGenie";
+    if (!record.files[path] && composedSha(path) && owns(composedSha(path), current)) {
+      decisions.push({ absolute, path, bytes, action: "kept (installed by /devgenie:new)" });
+      return;
+    }
+    const why = record.files[path] || composedSha(path) ? "changed since install" : "not installed by DevGenie";
     if (kind !== "kit") die("A different file is in the way at " + path + " (" + why + "); nothing was changed.");
     decisions.push({ absolute, path, bytes, action: "kept (" + why + ")" });
   }
@@ -375,6 +394,8 @@ async function main() {
     settings_original: record.settings_original, settings_sha: record.settings_sha,
     files: { ...record.files }, directories: [...record.directories],
   };
+  const composedConfig = plain(composed[rel(CONFIG)]) && composed[rel(CONFIG)].state === "complete";
+  if (!existsSync(CONFIG) && !record.config_created && composedConfig) die("The /devgenie:new setup installed " + rel(CONFIG) + " and it is now missing; run that setup again to restore it. Nothing was changed.");
   const configBytes = existsSync(CONFIG) ? null : formatted({ enforce: true });
   if (configBytes !== null) { next.config_created = true; next.config_sha = sha(configBytes); }
 

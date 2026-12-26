@@ -10,7 +10,7 @@
 // private key. Needs sh, jq, openssl and base64 on PATH.
 //   node test/markers-derived.mjs
 import { spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -123,9 +123,10 @@ writeFileSync(join(root, "keys", "k0.pem"), key.publicKey.export({ type: "spki",
 const INTAKE_FIX = join(REPO, "test", "fixtures", "intake-receipt");
 copyFileSync(join(INTAKE_FIX, "fixture-key.pem"), join(root, "keys", "k1.pem"));
 const PROJECT = "demo";
+const ARCH = "# ARCH\n\nThe rated text.\n"; // the guard unlocks only for the ARCH.md that was rated (BUG-17)
 const fields = {
   verdict: "PASS", independent: true, scope: "mvp", grade: "B", receipt_id: "rcpt_0123456789abcdef",
-  rated_at: "2026-10-24T10:00:00.000Z", methodology_version: "2.4.0", arch_sha256: "a".repeat(64),
+  rated_at: "2026-10-24T10:00:00.000Z", methodology_version: "2.4.0", arch_sha256: createHash("sha256").update(ARCH).digest("hex"),
 };
 const canonical = (f, project) => JSON.stringify([f.verdict, f.independent, f.scope, f.grade, f.receipt_id, project, f.rated_at, f.methodology_version, f.arch_sha256]);
 const response = {
@@ -141,6 +142,7 @@ check("the gate marker has exactly the eleven keys",
 check("the gate marker copies the response's fields, the given project and the rated date",
   Object.keys(fields).every((k) => parsed[k] === fields[k]) && parsed.signature === response.signature && parsed.project === PROJECT && parsed.date === "2026-10-24");
 copyFileSync(join(INTAKE_FIX, "writer-pass.marker.json"), join(w.proj, ".devgenie", "intake.json"));
+writeFileSync(join(w.proj, "ARCH.md"), ARCH);
 let g = guardIn(w.proj, "scaffold", root);
 check("the unchanged guard unlocks the written gate marker", g.code === 0 && /UNLOCK mvp/.test(g.out), g.out);
 const refusals = [

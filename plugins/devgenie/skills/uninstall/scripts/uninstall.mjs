@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { CREATED_PATHS, info, protectedPath, readProjects } from "./projects.mjs";
 import { blockText, blockUnedited } from "../../task/scripts/task-report.mjs";
@@ -16,10 +17,12 @@ const STAGED = [
   ".devgenie/kit-incoming/cac/files/ADMISSION.md",
   ".devgenie/kit-incoming/cac/files/cac-check.mjs",
 ];
-const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "step-ledger.jsonl", "dashboard.html", "events.jsonl", "ownership.json"].map((p) => ".devgenie/" + p);
+// What /devgenie:new stages for its process kits, named and removed like the staged kit files above.
+const PROCESS_STAGED = [".devgenie/kit-incoming/raise.json", ".devgenie/kit-incoming/cac.json", ".devgenie/kit-incoming/hitl.json", ".devgenie/kit-incoming/install-process.mjs"];
+const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.jsonl", "compactor.jsonl", "briefs.jsonl", "sessions.jsonl", "test-runs.jsonl", "test-receipt.json", "admissions.jsonl", "dashboard.html", "events.jsonl", "ownership.json"].map((p) => ".devgenie/" + p);
 const OWNERSHIP = ".devgenie/ownership.json";
 const OWNABLE = ["sessions", "cac", "test", "task", "raise", "coarch"]; // the practices whose install record has moved into the ownership record; the others keep their own file
-const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/cac", ".devgenie/kit/test/files", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
+const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/hitl", ".devgenie/kit/cac", ".devgenie/kit/test/files", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/evidence-gate", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
 const BUILT = ["state.json", "config.json", "intake.json", "gate.json", "profile.json", "design.json", "gate-ledger.jsonl"].map((p) => ".devgenie/" + p)
   .concat([".claude/statusline.mjs", ".claude/statusline.sh", ".claude/hooks/record-tokens.sh"]);
 const PRACTICES = [
@@ -30,6 +33,21 @@ const PRACTICES = [
   ["raise", ".devgenie/kit-raise.json", "../../raise/scripts/kit-install.mjs"],
   ["coarch", ".devgenie/kit/coarch.json", "../../coarch/scripts/briefs.mjs"],
 ];
+// /devgenie:new's served composition keeps one record per process kit; the evidence gate keeps its own (neither is in the ownership record).
+const PROCESS = ["raise", "cac", "hitl"];
+const processRecord = (kit) => ".devgenie/kit/" + kit + "/.installed.json";
+const PROCESS_EXTRA = [".devgenie/cac-check.mjs", ".devgenie/cac-hook.mjs", ".devgenie/cac-local-records.mjs", ".devgenie/cac.json"];
+const processHandler = (kit) => kit === "raise"
+  ? { type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.devgenie/kit/raise/records.mjs" hook', timeout: 10 }
+  : { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/cac-hook.mjs"], timeout: 10 };
+const BLOCK_FILE = ".devgenie/kit/hitl/PROJECT-PROCESS.md";
+const EVIDENCE = ".devgenie/evidence-gate/installed.json", EVIDENCE_SCRIPT = "../../evidence/scripts/install.mjs";
+const EVIDENCE_HOOKS = [
+  { event: "UserPromptSubmit", matcher: undefined, mode: "remind" },
+  { event: "PostToolUse", matcher: "Read|Write|Edit|MultiEdit", mode: "after" },
+  { event: "PreToolUse", matcher: "Write|Edit|MultiEdit", mode: "check" },
+];
+const evidenceHook = (mode) => ({ type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.claude/hooks/evidence-gate.mjs", mode], timeout: 10 });
 const plain = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 // Line endings are not content, exactly as each practice's own undo decides. Text is fingerprinted with CRLF read as LF, and a
 // recorded fingerprint taken over the raw, LF or CRLF form of the same text still matches (records written before this rule hold either).
@@ -69,7 +87,7 @@ function jsonAt(p, name) {
 function readRecords(p) {
   const records = {}, names = new Map();
   const add = (name, directory = false) => { validPath(name); names.set(name, directory); };
-  for (const name of [SETTINGS, LOCAL_SETTINGS, "CLAUDE.md", ...LEFTOVERS, ...STAGED, ...BUILT, "metrics/token-ledger.jsonl"]) add(name);
+  for (const name of [SETTINGS, LOCAL_SETTINGS, "CLAUDE.md", ...LEFTOVERS, ...STAGED, ...PROCESS_STAGED, ...BUILT, "metrics/token-ledger.jsonl"]) add(name);
   for (const name of [".devgenie", ".claude", ".claude/hooks", ...FIXED_DIRS]) add(name, true);
   add(".claude/settings.json.tmp-" + process.pid);
   add(".devgenie/cac.install.json.tmp-" + process.pid);
@@ -148,6 +166,30 @@ function readRecords(p) {
     if (!info(sibling)?.isFile()) refuse("A required undo script is missing: " + script + ".");
     records[name] = r;
   }
+  records.process = {};
+  for (const kit of PROCESS) {
+    const marker = processRecord(kit);
+    add(marker);
+    if (!info(join(p.root, marker))) continue;
+    const m = jsonAt(p, marker);
+    if (!plain(m) || m.v !== 1 || m.practice !== kit || !plain(m.files) || !Array.isArray(m.directories)) refuse("A saved process kit record has an unexpected shape.");
+    for (const [file, entry] of Object.entries(m.files)) {
+      validPath(file);
+      if (!(file.startsWith(".devgenie/kit/" + kit + "/") || (kit === "cac" && PROCESS_EXTRA.includes(file))) || !plain(entry) || !hashOk(entry.sha)) refuse("A saved process kit record names an unexpected file.");
+      add(file);
+    }
+    for (const dir of m.directories) validPath(dir);
+    if (m.hook != null && (kit === "hitl" || !plain(m.hook) || !isDeepStrictEqual(m.hook.handler, processHandler(kit)) || m.hook.matcher !== (kit === "raise" ? "Write|Edit|MultiEdit" : "Bash"))) refuse("A saved process kit record has an unexpected hook.");
+    records.process[kit] = m;
+  }
+  add(EVIDENCE);
+  if (info(join(p.root, EVIDENCE))) {
+    const m = jsonAt(p, EVIDENCE);
+    if (!plain(m) || !Array.isArray(m.files) || !Array.isArray(m.hooks) || m.hooks.some((h) => !EVIDENCE_HOOKS.some((e) => e.mode === h))) refuse("The evidence gate record has an unexpected shape.");
+    for (const file of m.files) add(validPath(file));
+    if (!info(fileURLToPath(new URL(EVIDENCE_SCRIPT, import.meta.url)))?.isFile()) refuse("A required undo script is missing: " + EVIDENCE_SCRIPT + ".");
+    records.evidence = m;
+  }
   return { records, names };
 }
 function validateSettings(settings) {
@@ -157,6 +199,34 @@ function validateSettings(settings) {
   }
   return settings;
 }
+/** Drop a process kit's recorded handler from its own group (a group with extra fields is a developer edit), as its undo does. */
+function withoutProcessHook(obj, hook) {
+  const pre = obj.hooks?.PreToolUse;
+  if (!Array.isArray(pre)) return false;
+  let changed = false;
+  obj.hooks.PreToolUse = pre.flatMap((g) => {
+    if (g.matcher !== hook.matcher || Object.keys(g).some((k) => !["matcher", "hooks"].includes(k))) return [g];
+    const hooks = g.hooks.filter((h) => !isDeepStrictEqual(h, hook.handler));
+    if (hooks.length === g.hooks.length) return [g];
+    changed = true;
+    return hooks.length ? [{ ...g, hooks }] : [];
+  });
+  if (!obj.hooks.PreToolUse.length) delete obj.hooks.PreToolUse;
+  if (!Object.keys(obj.hooks).length) delete obj.hooks;
+  return changed;
+}
+/** CLAUDE.md without the process block, or null when the block there is not the recorded, unedited one. */
+// The record holds the block as written (LF); a checkout may have turned CLAUDE.md to CRLF, so both forms are looked for.
+function withoutProcessBlock(md, block) {
+  for (const nl of ["\n", "\r\n"]) {
+    const form = block ? block.replace(/\r?\n/g, nl) : "", i = form ? md.indexOf(form) : -1;
+    if (i === -1) continue;
+    const before = md.slice(0, i);
+    return (before.endsWith(nl + nl) ? before.slice(0, -2 * nl.length) : before) + md.slice(i + form.length);
+  }
+  return null;
+}
+const PROCESS_BEGIN = "<!-- devgenie:project-process:begin -->";
 function checkPath(p, target, directory) {
   if (outside(relative(p.root, target))) refuse("A recorded path leaves the project.");
   let probe = p.root;
@@ -474,7 +544,42 @@ function projectPlan(p, data, nodes) {
     }
     remove(".devgenie/kit/coarch.json");
   }
-  for (const name of LEFTOVERS.concat(STAGED)) if (nodes.get(name)?.type === "file") remove(name, "removes: " + name, true);
+  if (r.evidence) {
+    if (has(SETTINGS)) {
+      const obj = settings();
+      let changed = false;
+      for (const { event, matcher, mode } of EVIDENCE_HOOKS) {
+        const groups = obj.hooks?.[event];
+        if (!groups || !r.evidence.hooks.includes(mode)) continue;
+        const kept = groups.map((g) => ((g.matcher ?? undefined) === matcher ? { ...g, hooks: g.hooks.filter((h) => !same(h, evidenceHook(mode))) } : g))
+          .filter((g, i) => g.hooks.length > 0 || groups[i].hooks.length === 0);
+        if (same(kept, groups)) continue;
+        changed = true;
+        if (kept.length) obj.hooks[event] = kept; else delete obj.hooks[event];
+      }
+      if (changed) { if (!Object.keys(obj.hooks).length) delete obj.hooks; saveSettings(obj, "evidence gate"); }
+    }
+    for (const file of r.evidence.files) remove(file);
+    remove(EVIDENCE);
+  }
+  for (const kit of PROCESS) {
+    const m = r.process[kit];
+    if (!m) continue;
+    if (m.hook && has(SETTINGS)) {
+      const obj = settings();
+      if (withoutProcessHook(obj, m.hook)) saveSettings(obj, kit + " process kit");
+    }
+    if (kit === "hitl" && text("CLAUDE.md").includes(PROCESS_BEGIN)) {
+      const recorded = m.files[BLOCK_FILE], file = bytes(BLOCK_FILE);
+      const next = withoutProcessBlock(text("CLAUDE.md"), recorded && file && owns(recorded.sha, file) ? file.toString("utf8") : null);
+      if (next === null) notice("keeps: CLAUDE.md project process block (you edited it, so it stays; delete it by hand if you no longer want it)");
+      else { write("CLAUDE.md", next); notice("removes: CLAUDE.md project process block between its markers"); }
+    }
+    for (const [file, entry] of Object.entries(m.files)) owned(file, entry.sha);
+    remove(processRecord(kit));
+    for (const dir of m.directories.filter((d) => d.startsWith(".devgenie/kit/" + kit + "/")).sort(deepest)) emptyDirectory(dir, true);
+  }
+  for (const name of LEFTOVERS.concat(STAGED, PROCESS_STAGED)) if (nodes.get(name)?.type === "file") remove(name, "removes: " + name, true);
   const directories = new Set(FIXED_DIRS);
   for (const [name, node] of nodes) if (node.type === "directory" && name.startsWith(".devgenie/kit-incoming/")) directories.add(name);
   for (const name of [...directories].sort(deepest)) emptyDirectory(name, true);
@@ -515,7 +620,7 @@ function prepareProject(p) {
   p.plan = projectPlan(p, data, nodes);
 }
 function runUndo(p, name, args) {
-  const script = PRACTICES.find(([id]) => id === name)[2];
+  const script = name === "evidence" ? EVIDENCE_SCRIPT : PRACTICES.find(([id]) => id === name)[2];
   const result = spawnSync(process.execPath, [fileURLToPath(new URL(script, import.meta.url)), ...args], {
     cwd: p.root, env: { ...process.env, CLAUDE_PROJECT_DIR: p.root }, shell: false,
     encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024,
@@ -531,6 +636,33 @@ function cleanupRaise(p) {
     if (sameText(readFileSync(destination), file.body)) rmSync(destination);
   }
   if (info(join(p.root, ".devgenie/kit-raise.json"))) rmSync(join(p.root, ".devgenie/kit-raise.json"));
+}
+/** Undo /devgenie:new's process kits by their own records, exactly as planned: owned unedited files, the recorded hooks and an unedited process block. */
+function cleanupProcess(p) {
+  for (const kit of PROCESS) {
+    const m = p.records.process[kit];
+    if (!m) continue;
+    const settingsPath = join(p.root, SETTINGS);
+    if (m.hook && info(settingsPath)?.isFile()) {
+      checkPath(p, settingsPath, false);
+      const obj = validateSettings(jsonAt(p, SETTINGS));
+      if (withoutProcessHook(obj, m.hook)) writeFileSync(settingsPath, formatted(obj));
+    }
+    const mdPath = join(p.root, "CLAUDE.md"), blockPath = join(p.root, BLOCK_FILE);
+    if (kit === "hitl" && info(mdPath)?.isFile() && info(blockPath)?.isFile() && m.files[BLOCK_FILE]) {
+      checkPath(p, mdPath, false);
+      const file = readFileSync(blockPath);
+      const next = owns(m.files[BLOCK_FILE].sha, file) ? withoutProcessBlock(readFileSync(mdPath, "utf8"), file.toString("utf8")) : null;
+      if (next !== null) writeFileSync(mdPath, next);
+    }
+    for (const [file, entry] of Object.entries(m.files)) {
+      const absolute = join(p.root, file);
+      checkPath(p, absolute, false);
+      if (info(absolute)?.isFile() && owns(entry.sha, readFileSync(absolute))) rmSync(absolute);
+    }
+    const marker = join(p.root, processRecord(kit));
+    if (info(marker)?.isFile()) rmSync(marker);
+  }
 }
 async function recordRaiseRemoval(p) {
   try {
@@ -613,6 +745,8 @@ async function applyProject(p) {
   if (p.records["coarch"]) {
     runUndo(p, "coarch", ["remove", ".devgenie/kit/coarch.json"]);
   }
+  if (p.records.evidence) runUndo(p, "evidence", ["--remove"]);
+  cleanupProcess(p);
   cleanupHistory(p); // rule: final-history-recheck
   cleanupLeftovers(p);
   for (const line of p.plan.lines) {

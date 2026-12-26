@@ -241,9 +241,9 @@ console.log("\n[CR-223] G: agent-scaffold checks the signed intake receipt first
   check("agent-scaffold: no intake and no agent gate blocks on the intake first",
     rerun(r, "no intake result") && !r.err.includes("Tier-2"), show(r));
   r = agentGuard(null);
-  check("agent-scaffold: a good intake and no agent gate blocks on the agent gate", blocks(r, "no Tier-2 rating-gate result"), show(r));
+  check("agent-scaffold: a good intake and no agent gate blocks on the agent gate", blocks(r, "no agent rating-gate result"), show(r));
   r = agentGuard({ ...AGENT_PASS, verdict: "FAIL" });
-  check("agent-scaffold: a good intake and a failed agent gate blocks", blocks(r, "Tier-2 gate verdict is 'FAIL'"), show(r));
+  check("agent-scaffold: a good intake and a failed agent gate blocks", blocks(r, "agent gate verdict is 'FAIL'"), show(r));
   r = agentGuard({ ...AGENT_PASS, independent: false });
   check("agent-scaffold: a good intake and a non-independent agent gate blocks", blocks(r, "not marked independent"), show(r));
 }

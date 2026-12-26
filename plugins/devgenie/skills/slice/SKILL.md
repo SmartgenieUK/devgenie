@@ -2,7 +2,7 @@
 name: slice
 description: Build one task/slice end-to-end via the server-held slice prompt — plan, approve, build, verify, one commit. One per fresh session. Explicit invocation only.
 disable-model-invocation: true
-allowed-tools: [Bash, Read, Write, Edit, "mcp__devgenie-core__get_slice_prompt", "mcp__plugin_devgenie_devgenie-core__get_slice_prompt"]
+allowed-tools: [Bash, Read, Write, Edit, "mcp__devgenie-core__get_slice_prompt", "mcp__plugin_devgenie_devgenie-core__get_slice_prompt", ExitPlanMode]
 ---
 
 You are running **/devgenie:slice** — build one slice, one PR. One task per fresh session (clean token attribution).

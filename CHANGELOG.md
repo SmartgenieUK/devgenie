@@ -2,9 +2,20 @@
 
 ## 0.3.32
 
+- **Fixed: `/devgenie:gate` and `/devgenie:agent-gate` commit the verdict they record.** The marker writer now commits `.devgenie/gate.json` (or `agent-gate.json`) and the saved server response, and only those two files; anything you had staged stays staged. So `/devgenie:slice`'s clean-tree check no longer refuses straight after the gate, and a fresh clone carries the verdict. If git refuses the commit, the verdict is still recorded and one line names the files to commit (BUG-97).
+- **Fixed: `/devgenie:agent-foundation` no longer changes the project's phase.** `phase` in `.devgenie/state.json` is the build track's place, so running the agent track no longer hides where the build track stands in `/devgenie:status` (BUG-98).
+- **Fixed: `/devgenie:slice` no longer refuses because of DevGenie's own records.** Its clean-tree check leaves out the token ledger (`metrics/token-ledger.jsonl`), whose end-of-session row is written after your last commit; that row goes into the slice's own commit. Any other uncommitted change still stops a slice. New projects also git-ignore DevGenie's local record files (`.devgenie/events.jsonl` and its lock folder, `tasks.jsonl`, `test-receipt.json`) (BUG-97).
+- **Fixed: `/devgenie:cac` installs on a project made by `/devgenie:new`.** It used to stop, calling DevGenie's own records library "not installed by DevGenie". Files the new-project kits installed and you have not edited now stay as they are, under that install's record; a file of your own, or one you edited, still stops the install. The skill also runs its undo only when you ask for it.
 - **Changed: DevGenie is ready for Claude Code's plugin directory.** The plugin now carries its own icon, a link to SmartGenie's privacy policy (https://www.smartgenie.co.uk/privacy-policy) and declares the one network host its DevGenie server connection uses, `devgenie.smartgenie.co.uk`.
 - **Changed: a plainer description.** The plugin and marketplace listings now say what the gate does today: it checks your architecture against a fixed rule on DevGenie's server. Token metering runs on your machine, and gate decisions are kept as a signed record.
 - **Changed: DevGenie's status line is yours only.** `/devgenie:sessions` now adds the status line to your project's `.claude/settings.local.json`, never the shared `.claude/settings.json`, so a teammate's own status line is never hidden; an older install's line moves there when you run it again. If git would otherwise commit that file, it is excluded in this clone only; a local settings file your team commits is left alone. `/devgenie:uninstall` removes the line from there.
+- **Fixed: `/devgenie:uninstall` removes the process kits and the evidence gate.** It now reads the records `/devgenie:new`'s process kits and `/devgenie:evidence` keep, so it removes their hooks from `.claude/settings.json`, their unedited files and the unedited project process block in `CLAUDE.md` (an edited block is kept whole). It no longer deletes `.devgenie/step-ledger.jsonl`, which `/devgenie:new` commits, and it removes the kit envelopes `/devgenie:new` staged.
+- **Fixed: `/devgenie:update` shows the release notes again.** It now reads them from the updated plugin's own folder, where this changelog ships, instead of the top of the marketplace, which had none (BUG-95).
+
+- **Fixed: fewer permission prompts.** Each command now pre-approves the DevGenie tools and scripts it uses, so Claude Code no longer asks mid-run: `/devgenie:setup` and `/devgenie:account` when they check your account, `/devgenie:task` when it fetches and writes its kit, `/devgenie:cac` when it downloads its kit, and the closing run report of every command that sends one.
+- **Changed: `/devgenie:setup`, `/devgenie:account`, `/devgenie:test` and `/devgenie:sessions` run only when you type them.** They already said so; Claude Code no longer starts them by itself. `/devgenie:task` and `/devgenie:evidence` can still start when your request matches them.
+- **Fixed: `/devgenie:setup` no longer lists `/devgenie:hitl`**, which is not a command, among the commands that need Node.
+- **Fixed: the local dashboard's Source health table.** It no longer prints "undefined" as a reason, and a record file that has not been written yet (for example, for a command you have not set up) no longer counts as a source needing attention.
 
 ## 0.3.31
 
@@ -193,7 +204,7 @@ with no intake re-run.
   finding, but it cannot check that the triage found every security problem. DevGenie checks the triage's shape and signs it with the verdict; the triage never changes the verdict, and DevGenie does not scan your
   code. Existing systems and replacements are still checked with the new-project rule for now.
 - **Agent-scaffold checks the intake result.** `/devgenie:agent-scaffold` now verifies the signed intake result
-  before it checks the Tier-2 gate, as `/devgenie:scaffold` does. A missing intake result, one recorded before
+  before it checks the agent gate, as `/devgenie:scaffold` does. A missing intake result, one recorded before
   plugin 0.3.7 (unsigned), or one that fails its signature check (something DevGenie signed was changed) blocks with
   a message to run `/devgenie:intake` once.
 - **Your signed intake result still works.** A result signed while you used 0.3.7 still unlocks foundation,
@@ -215,7 +226,7 @@ fresh `/devgenie:intake`, needs this version: update the plugin, restart Claude 
   check and `/devgenie:scaffold` each verify the intake result's signature with the key bundled in this plugin, and
   unlock only on PASS or CONDITIONAL. An edited result, or one without a signed receipt, blocks with a message to
   re-run `/devgenie:intake`.
-- **Tier-2 agent foundation too.** `/devgenie:agent-foundation` runs the same check before drafting: a signed PASS
+- **Agent foundation too.** `/devgenie:agent-foundation` runs the same check before drafting: a signed PASS
   or CONDITIONAL proceeds; an intake result from before this release, an edited one, or none blocks with a message
   to re-run `/devgenie:intake`.
 - **What this means for an existing project.** A project that returns to foundation, or is past its gate but not yet

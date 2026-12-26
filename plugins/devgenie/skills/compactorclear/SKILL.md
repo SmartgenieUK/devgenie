@@ -2,7 +2,7 @@
 name: compactorclear
 description: Fetches served compact-or-clear advice and records one advice word in the project log. Use when a developer asks for compact-or-clear advice.
 disable-model-invocation: true
-allowed-tools: [Read, 'Bash(command -v node)', 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/compactorclear/scripts/log.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
+allowed-tools: [Read, 'Bash(command -v node)', 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/compactorclear/scripts/log.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:compactorclear

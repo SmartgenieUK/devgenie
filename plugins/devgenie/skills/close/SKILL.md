@@ -3,7 +3,7 @@ name: close
 description: Closes a work session using fetched instructions and a local script. Use when a developer invokes the close command to wind down work.
 disable-model-invocation: true
 argument-hint: "[task]"
-allowed-tools: [Read, 'Bash(command -v node)', 'Bash(GIT_OPTIONAL_LOCKS=0 git status --porcelain -z --untracked-files=all)', 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/close/scripts/close.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
+allowed-tools: [Read, 'Bash(command -v node)', 'Bash(GIT_OPTIONAL_LOCKS=0 git status --porcelain -z --untracked-files=all)', 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/close/scripts/close.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:close

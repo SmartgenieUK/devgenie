@@ -7,7 +7,7 @@ allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_foundation_prompt", 
 
 You are running **/devgenie:foundation**. The methodology is delivered by the server — you fetch it and execute it; you never invent or substitute it.
 
-1. **Precondition — intake must have passed with a signed result (foundation is LOCKED until it does).** Foundation refuses to build on inputs that haven't cleared the Tier-1 intake gate. Run the guard's check, never your own reading of the marker or the `state.json` flag:
+1. **Precondition — intake must have passed with a signed result (foundation is LOCKED until it does).** Foundation refuses to build on inputs that haven't cleared the intake gate. Run the guard's check, never your own reading of the marker or the `state.json` flag:
    ```
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" intake-receipt
    ```

@@ -3,7 +3,7 @@ name: new
 description: Start a new governed DevGenie project — fetches and runs the server-authored new→intake flow. Explicit invocation only.
 disable-model-invocation: true
 argument-hint: "[project-name]"
-allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements", "mcp__devgenie-core__get_new_prompt", "mcp__plugin_devgenie_devgenie-core__get_new_prompt"]
+allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements", "mcp__devgenie-core__get_new_prompt", "mcp__plugin_devgenie_devgenie-core__get_new_prompt", "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
 ---
 
 You are running **/devgenie:new** — bootstrap a new governed project. This skill holds **no methodology**: the entire new-project flow (preflight, identity handling, the files written, the intake hand-off) is authored server-side and delivered fresh on every run. Your job is to fetch it and execute it faithfully.

@@ -98,7 +98,7 @@ runs `/devgenie:intake` once.
 
 ## What's in here
 
-A thin client. It holds no rating IP, and the Tier-2 build methodology is served, not bundled: the
+A thin client. It holds no rating IP, and the AgentDev build methodology is served, not bundled: the
 prompts, templates, the rating gate, entitlements, the audit trail and chargeback run **server-side** in
 the `devgenie-core` backend and are served per call, gated by your plan.
 

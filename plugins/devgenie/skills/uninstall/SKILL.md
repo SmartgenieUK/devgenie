@@ -2,7 +2,7 @@
 name: uninstall
 description: Removes local DevGenie setup after a removal preview and consent. Use when a developer invokes /devgenie:uninstall.
 disable-model-invocation: true
-allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/scripts/uninstall.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/scripts/uninstall.mjs" *) mcp__devgenie-core__report_skill_event mcp__plugin_devgenie_devgenie-core__report_skill_event
 ---
 
 # /devgenie:uninstall
@@ -21,7 +21,8 @@ The script does not sign out for them. Never read, print or touch their sign-in 
 Explain the restoration limits shown by the plan. Edited starter files are kept
 and reported as `kept: <path> (differs from the DevGenie original)`. An unedited task
 block goes, but a task block you edited is kept whole and reported as
-`keeps: CLAUDE.md task block`. The explicitly named staged kit files
+`keeps: CLAUDE.md task block`. The project process block `/devgenie:new` added follows the
+same rule (`keeps: CLAUDE.md project process block`). The explicitly named staged kit files
 will go, even if edited. Unknown staged file names stay. Saved records cannot
 restore overwritten original bytes or distinguish a pre-existing identical starter
 from one added during setup. The account remains.

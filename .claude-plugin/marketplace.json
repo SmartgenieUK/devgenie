@@ -12,7 +12,7 @@
       "name": "devgenie",
       "source": "./plugins/devgenie",
       "displayName": "DevGenie",
-      "description": "Governed, spec-first AI software delivery for Claude Code: a gate that checks your architecture against a fixed rule on DevGenie's server, per-task token metering on your machine, premium templates and a signed record of gate decisions. AgentDev (Tier-2) adds the same for building your own agents and prompts. Sign in with your SmartGenie account; plans at https://devgenie.smartgenie.co.uk/portal.",
+      "description": "Governed, spec-first AI software delivery for Claude Code: a gate that checks your architecture against a fixed rule on DevGenie's server, per-task token metering on your machine, premium templates and a signed record of gate decisions. AgentDev adds the same for building your own agents and prompts. Sign in with your SmartGenie account; plans at https://devgenie.smartgenie.co.uk/portal.",
       "version": "0.3.32",
       "author": {
         "name": "SmartGenie Ltd",
