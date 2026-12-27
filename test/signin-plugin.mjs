@@ -17,10 +17,10 @@ const read = (p) => readFileSync(join(REPO, p), "utf8").split("\r").join("");
 const VERSION = "0.3.32";
 const SERVER = "https://devgenie.smartgenie.co.uk/mcp";
 const OAUTH = {
-  clientId: "267d7aab-6fcc-437c-9632-e24c055f713f",
+  clientId: "devgenie-claude-code",
   callbackPort: 33418,
-  authServerMetadataUrl: "https://devgeniecustomers.ciamlogin.com/2df6b9a3-243d-43ba-8a63-16e92f909056/v2.0/.well-known/openid-configuration",
-  scopes: "https://devgenie.smartgenie.co.uk/mcp/mcp.access offline_access",
+  authServerMetadataUrl: "https://account.smartgenie.co.uk/.well-known/oauth-authorization-server",
+  scopes: "mcp.access offline_access",
 };
 
 let failures = 0;
@@ -50,7 +50,7 @@ check(`headers are exactly ${VERSION_HEADER} (no other header, no Authorization 
 check(`${VERSION_HEADER} equals plugin.json's version`, headers?.[VERSION_HEADER] === plugin.version,
   `${headers?.[VERSION_HEADER]} vs ${plugin.version}`);
 check("no headersHelper, no client secret, no Bearer",
-  !("headersHelper" in entry) && !/secret|bearer|authorization/i.test(JSON.stringify(mcp)));
+  !("headersHelper" in entry) && !/secret|bearer|"authorization"/i.test(JSON.stringify(mcp)));
 
 for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs",
   "scripts/session-logo.mjs", "skills/setup/setup.mjs"]) {
