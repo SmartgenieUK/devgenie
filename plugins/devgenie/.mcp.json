@@ -4,7 +4,7 @@
       "type": "http",
       "url": "https://devgenie.smartgenie.co.uk/mcp",
       "headers": {
-        "X-DevGenie-Plugin-Version": "0.3.32"
+        "X-DevGenie-Plugin-Version": "0.3.33"
       },
       "oauth": {
         "clientId": "devgenie-claude-code",

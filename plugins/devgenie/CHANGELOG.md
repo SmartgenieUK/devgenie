@@ -1,5 +1,12 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.33
+
+Release date: not set.
+
+- **Changed: sign in once more after this update.** DevGenie now has its own sign-in page, at `account.smartgenie.co.uk`. After you update, type `/reload-plugins`, run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate** (Reconnect is not enough). Then run `/devgenie:account` to check your account and plan. If the page says "This sign-in link is not valid", or DevGenie still does not connect, run `claude mcp logout plugin:devgenie:devgenie-core` in a terminal, then Authenticate again.
+- **Changed: the sign-in page asks for your email address.** A Gmail address goes on to Google; for any other address we email you a 6-digit code. If you already have a DevGenie account, use the same email address and you keep your account and plan. `/devgenie:setup`, `/devgenie:account` and `/devgenie:update` now describe this page.
+
 ## 0.3.32
 
 - **Fixed: `/devgenie:gate` and `/devgenie:agent-gate` commit the verdict they record.** The marker writer now commits `.devgenie/gate.json` (or `agent-gate.json`) and the saved server response, and only those two files; anything you had staged stays staged. So `/devgenie:slice`'s clean-tree check no longer refuses straight after the gate, and a fresh clone carries the verdict. If git refuses the commit, the verdict is still recorded and one line names the files to commit (BUG-97).
