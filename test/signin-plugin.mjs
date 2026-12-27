@@ -64,6 +64,16 @@ const skill = read("plugins/devgenie/skills/setup/SKILL.md");
 check("setup sends sign-in to /mcp Authenticate", /`\/mcp`/.test(skill) && /Authenticate/.test(skill) && skill.includes("plugin:devgenie:devgenie-core"));
 check("setup no longer sends sign-in to a terminal of the user's own or names the helper",
   !/terminal of your own|signin\.mjs|headers-helper|headersHelper/i.test(skill));
+for (const name of ["setup", "account"]) {
+  const text = read(`plugins/devgenie/skills/${name}/SKILL.md`);
+  check(`${name} describes the sign-in page: an email address, Google for Gmail, an emailed code for the rest`,
+    /type your email address/i.test(text) && /Gmail address goes on to Google/.test(text) && /6-digit code/.test(text));
+  check(`${name} says the same email address keeps the account and plan`, /same email address/.test(text) && /account and plan/.test(text));
+  check(`${name} gives no advice that fits only the old page`, !/Microsoft|reuses the browser|same way as last time/i.test(text));
+}
+const update = read("plugins/devgenie/skills/update/SKILL.md");
+check("update: when a sign-in is needed, Authenticate and not Reconnect, then check with /devgenie:account",
+  /"Needs authentication"[^\n]*Authenticate[^\n]*Reconnect is not enough[^\n]*\/devgenie:account/.test(update));
 const helper = read("plugins/devgenie/skills/setup/setup.sh");
 check("the setup helper names /mcp and imports no removed script", /\/mcp/.test(helper) && !/signin-lib|signin\.mjs|headers-helper/.test(helper));
 check("the session logo names no removed script", !/signin-lib|signin\.mjs|headers-helper/.test(read("plugins/devgenie/scripts/session-logo.sh")));

@@ -14,7 +14,7 @@
    /plugin install devgenie@smartgenie
    ```
 
-3. In Claude Code, run `/mcp`, choose `plugin:devgenie:devgenie-core`, select **Authenticate** and sign in with the account from step 1 in the browser that opens. Claude Code keeps and refreshes the sign-in for you. Over SSH, run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal instead (Claude Code 2.1.186 or later), open the link it prints on any device, and paste back the address the browser ends on.
+3. In Claude Code, run `/mcp`, choose `plugin:devgenie:devgenie-core`, select **Authenticate** and, in the browser that opens, type the email address from step 1. A Gmail address goes on to Google; for any other address we email you a 6-digit code. Claude Code keeps and refreshes the sign-in for you. Over SSH, run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal instead (Claude Code 2.1.186 or later), open the link it prints on any device, and paste back the address the browser ends on.
 4. Run `/devgenie:setup`. It checks your machine and your sign-in, and tells you which plan you are on.
 5. Run `/devgenie:new` to start a project.
 
@@ -32,7 +32,7 @@ Lite is free and covers `/devgenie:setup`, `/devgenie:account`, `/devgenie:help`
 /plugin install devgenie@smartgenie
 ```
 
-Then sign in again: run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate**.
+Then sign in again: run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate**. Use the same email address as before to keep your account and plan.
 
 If `remove` says the marketplace is not found and `add` still fails with "its source doesn't match its extraKnownMarketplaces entry", open `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`), delete the `smartgenie` entry under `extraKnownMarketplaces`, save, and run the add again.
 
