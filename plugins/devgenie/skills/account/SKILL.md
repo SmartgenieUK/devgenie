@@ -33,9 +33,9 @@ Last line: `Choose Pro: <plans_url>` for lite, otherwise `Manage your plan and b
   - **"OAuth callback port 33418 is already in use."** That is Claude Code's own message: something else holds port 33418. Usually it is an SSH session opened with `-L 33418:localhost:33418`, or another Claude Code window in the middle of signing in. Close it, then Authenticate again.
   - **Signed in as the wrong account, or to switch account.** Run `claude mcp logout plugin:devgenie:devgenie-core` in a terminal, then run `/mcp`, Authenticate again and type the email address of the account you want. For a Gmail address, check that Google's page shows the right Google account and switch to it there if it does not. Then run `/devgenie:account` to confirm.
 
-- **On `UPGRADE_REQUIRED`** — you are signed in, but DevGenie has no active account for this sign-in. Show the error's `message` exactly as written, then tell the user to sign in again with the email address they use for DevGenie (the switch-account steps above) and re-run `/devgenie:setup`. If the sign-in page says it could not sign them in with that address, the account is switched off: they should email support@smartgenie.co.uk.
+- **On `UPGRADE_REQUIRED`** — you are signed in, but no DevGenie account is active for this sign-in. Deliver this owned message; do **not** show the error's `message`, which is written for older plugin versions:
 
-  > If the error carries no message, say: DevGenie has no active account for this sign-in. Sign in again with the email address you use for DevGenie, then re-run `/devgenie:setup`.
+  > DevGenie has no active account for this sign-in. Run `claude mcp logout plugin:devgenie:devgenie-core` in a terminal, then run `/mcp`, choose `plugin:devgenie:devgenie-core`, **Authenticate**, and type the email address you use for DevGenie. If that address has no account, signing in creates a free one. If the page says it could not sign you in with that address, the account is switched off: email support@smartgenie.co.uk. Then re-run `/devgenie:setup`.
 
 - **On `CORE_UNREACHABLE`** — DevGenie could not reach the server or could not check your account. Show the error's `message` as written and tell the user to re-run `/devgenie:setup` in a minute; if it keeps failing, check the connection. Do not invent a degraded local mode.
 
