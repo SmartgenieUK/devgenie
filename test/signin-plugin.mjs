@@ -66,6 +66,7 @@ for (const name of ["setup", "account"]) {
   check(`${name} describes the sign-in page: an email address, Google for Gmail, an emailed code for the rest`,
     /type your email address/i.test(text) && /Gmail address goes on to Google/.test(text) && /6-digit code/.test(text));
   check(`${name} says the same email address keeps the account and plan`, /same email address/.test(text) && /account and plan/.test(text));
+  check(`${name} names the logout command only for switching account`, text.split("claude mcp logout").length === 2 && /switch account\.\*\* Run `claude mcp logout/.test(text));
   check(`${name} gives no advice that fits only the old page`, !/Microsoft|reuses the browser|same way as last time/i.test(text));
 }
 const update = read("plugins/devgenie/skills/update/SKILL.md");
