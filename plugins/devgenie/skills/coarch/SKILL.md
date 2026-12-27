@@ -3,7 +3,7 @@ name: coarch
 description: Starts this session as the architect window of two-window working, fetching the role's instructions and the brief starter files from DevGenie and installing the starters in the project. Use when a developer wants to plan a change, write or issue a brief, or review a returned brief.
 disable-model-invocation: true
 argument-hint: "[what you want to work on]"
-allowed-tools: [Read, Write, 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
+allowed-tools: [Read, Write, 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:coarch

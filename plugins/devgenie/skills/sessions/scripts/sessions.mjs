@@ -9,10 +9,11 @@ function recordHistory(library, project, kind, practice) {
   }
 }
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -22,7 +23,7 @@ const linked = (name) => name.split("/").some((_, i, parts) => {
   try { return lstatSync(path(parts.slice(0, i + 1).join("/")), { throwIfNoEntry: false })?.isSymbolicLink(); }
   catch (error) { if (error.code === "ENOTDIR") return false; throw error; } // a file where a folder belongs is the ownership probe's to report
 });
-const SETTINGS = ".claude/settings.json", RECORD = ".devgenie/sessions.install.json"; // RECORD is the old install record: read when no ownership entry exists, never written
+const SETTINGS = ".claude/settings.json", LOCAL = ".claude/settings.local.json", RECORD = ".devgenie/sessions.install.json"; // RECORD is the old install record: read when no ownership entry exists, never written
 const OWNERSHIP_PRACTICE = "sessions";
 const warning = (cause) => [
   `DevGenie could not write its ownership record (${cause}).`,
@@ -79,15 +80,22 @@ function readSettings() {
   return settings;
 }
 
-// A status line the developer set in the local project settings or their own user settings, which a project
-// statusLine would hide. Returns the file that holds it, or null. An unreadable file holds nothing Claude Code uses.
-function otherStatusLine() {
-  const files = [path(".claude/settings.local.json"), join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json")];
-  return files.find((file) => {
-    try { const s = JSON.parse(readFileSync(file, "utf8")); return plain(s) && s.statusLine !== undefined && s.statusLine !== null; }
-    catch { return false; }
-  }) ?? null;
+// The status line is written to the local settings file, not the shared one, which a whole team pulls.
+// That file is written to, so it must parse.
+function readLocal() {
+  if (!existsSync(path(LOCAL))) return {};
+  let local;
+  try { local = JSON.parse(readFileSync(path(LOCAL), "utf8")); } catch { refuse("The local project settings are not valid JSON, so nothing was changed."); }
+  if (!plain(local)) refuse("The local project settings have an unsafe shape, so nothing was changed.");
+  return local;
 }
+const USER = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json");
+// The developer's own user-settings status line. An unreadable file holds nothing Claude Code uses.
+function userStatusLine() {
+  if (resolve(USER()) === resolve(path(SETTINGS))) return undefined; // a project in the home folder: that file is the project's
+  try { const s = JSON.parse(readFileSync(USER(), "utf8")); return plain(s) ? s.statusLine : undefined; } catch { return undefined; }
+}
+const set = (v) => v !== undefined && v !== null;
 
 function readRecord(owned) {
   let record = owned.practices[OWNERSHIP_PRACTICE]; // rule: ownership-first
@@ -125,6 +133,7 @@ async function install(carryOn, useOurs = false) {
   const library = await loadLibrary();
   const found = library.readOwnership(project); // an unreadable record is the probe's to report, below
   const settings = readSettings(), record = readRecord(found.ok ? found : { practices: {} });
+  const local = readLocal(), localExisted = existsSync(path(LOCAL)); // both settings files parse before anything is written
   const existed = existsSync(path(SETTINGS));
   const written = [];
   const probe = library.ownershipWritable(project); // rule: probe-before-write
@@ -159,23 +168,50 @@ async function install(carryOn, useOurs = false) {
       } else say(`kept ${file} because it differs from the bundled script`);
     }
   }
-  let changed = false;
-  const older = record.statusline_added === true && same(settings.statusLine, OLD_STATUS); // this installer's older entry
-  // Never silently hide the developer's own. --use-devgenie-status-line is their choice to show DevGenie's in this project over
-  // one in their user settings; a local one still wins over the project, so it is kept and named either way.
-  let theirs = older || "statusLine" in settings ? null : otherStatusLine();
-  if (useOurs && theirs && !theirs.endsWith("settings.local.json")) theirs = null;
-  if (theirs) say(`kept your status line in ${theirs}; DevGenie's was not added`);
-  else if ((older || !("statusLine" in settings)) && usable.has(FILES[0])) {
-    settings.statusLine = STATUS;
-    record.statusline_added = true;
+  let changed = false, localChanged = false;
+  // An older install put DevGenie's line in the committed project settings: it moves to the local settings, where it still
+  // shows as before, when the new script is usable and no local line of the developer's is there.
+  const legacy = record.statusline_added === true && (same(settings.statusLine, STATUS) || same(settings.statusLine, OLD_STATUS))
+    && usable.has(FILES[0]) && !set(local.statusLine)
+    && spawnSync("git", ["-C", project, "ls-files", "--error-unmatch", LOCAL], { stdio: "ignore" }).status !== 0;
+  if (legacy) {
+    delete settings.statusLine;
+    record.statusline_added = false;
     changed = true;
-    written.push(`the project status line in ${SETTINGS}`);
-    say(older ? "updated the project status line" : "added the project status line");
-  } else if (same(settings.statusLine, STATUS)) say("already present the project status line");
-  else if ("statusLine" in settings) say("kept the existing project status line");
-  // The older status line goes only when no status command still names it (an unretargeted one keeps it working).
-  const named = JSON.stringify(settings.statusLine ?? null).includes("statusline.mjs");
+    say(`moved the status line out of ${SETTINGS}`);
+  }
+  // Never silently hide the developer's own. A local one always wins and is kept. One in the committed project settings or
+  // the user settings gives way only to --use-devgenie-status-line, the developer's recorded choice, shown from local settings.
+  const user = userStatusLine();
+  // A local settings file git already tracks is shared with the team: an ignore rule cannot untrack it, so nothing is added.
+  const tracked = spawnSync("git", ["-C", project, "ls-files", "--error-unmatch", LOCAL], { stdio: "ignore" }).status === 0;
+  if (same(local.statusLine, STATUS) && record.statusline_local === true) say(`already present the status line in ${LOCAL}`);
+  else if (set(local.statusLine)) say(`kept your status line in ${path(LOCAL)}; DevGenie's was not added`);
+  else if (!useOurs && !legacy && "statusLine" in settings) say("kept the existing project status line");
+  else if (!useOurs && !legacy && set(user)) say(`kept your status line in ${USER()}; DevGenie's was not added`);
+  else if (tracked) say(`kept ${LOCAL} as it is: git tracks it, so DevGenie's status line was not added`);
+  else if (usable.has(FILES[0])) {
+    local.statusLine = STATUS;
+    record.statusline_local = true;
+    record.local_created ??= !localExisted;
+    localChanged = true;
+    written.push(`the status line in ${LOCAL}`);
+    say(`added the status line in ${LOCAL} (yours only, not committed)`);
+    // Not ignored by git (exit 1): exclude it in this clone only, so a later `git add -A` never shares it with the team.
+    if (spawnSync("git", ["-C", project, "check-ignore", "-q", LOCAL], { stdio: "ignore" }).status === 1) {
+      const ex = spawnSync("git", ["-C", project, "rev-parse", "--git-path", "info/exclude"], { encoding: "utf8" }).stdout.trim();
+      if (ex) {
+        const file = resolve(project, ex); // git may answer with an absolute path (a linked worktree)
+        mkdirSync(dirname(file), { recursive: true });
+        // An exclude pattern with a slash is read from the repository root, so a nested project names its own path.
+        const prefix = spawnSync("git", ["-C", project, "rev-parse", "--show-prefix"], { encoding: "utf8" }).stdout.trim();
+        writeFileSync(file, `${existsSync(file) ? readFileSync(file, "utf8").replace(/([^\n])$/, "$1\n") : ""}/${prefix}${LOCAL}\n`);
+        say(`excluded ${LOCAL} from git in ${ex}, because .gitignore does not ignore it`);
+      }
+    }
+  }
+  // The older status line goes only when no status command in any scope still names it (an unretargeted one keeps it working).
+  const named = [settings.statusLine, local.statusLine, user].some((v) => JSON.stringify(v ?? null).includes(".devgenie/sessions/statusline.mjs"));
   if (!named && OLD_FILE in record.files && existsSync(path(OLD_FILE))) {
     if (owns(record.files[OLD_FILE], readFileSync(path(OLD_FILE)))) {
       unlinkSync(path(OLD_FILE));
@@ -197,6 +233,7 @@ async function install(carryOn, useOurs = false) {
     if (!existed) record.settings_created = true;
     writeJson(SETTINGS, settings);
   }
+  if (localChanged) writeJson(LOCAL, local);
   say(entries(settings).some((h) => /record-tokens/.test(typeof h.command === "string" ? h.command : "") || ledgerArgs(h.args))
     ? "a token log is already wired and is reused"
     : "no token log is wired, run /devgenie:task to add one; the session log works without it");
@@ -225,6 +262,7 @@ async function undo() {
   const legacyOnly = owned.practices[OWNERSHIP_PRACTICE] === undefined;
   const record = readRecord(owned);
   const settings = readSettings();
+  const local = record.statusline_local === true && existsSync(path(LOCAL)) ? readLocal() : null;
   if (existsSync(path(SETTINGS)) && (record.hook_added || record.statusline_added)) {
     if (record.hook_added) {
       dropHandler(settings);
@@ -235,6 +273,14 @@ async function undo() {
     if (record.settings_created && Object.keys(settings).length === 0) unlinkSync(path(SETTINGS));
     else writeJson(SETTINGS, settings);
     say("removed the unchanged settings entries added by sessions");
+  }
+  if (local) {
+    if (same(local.statusLine, STATUS)) {
+      delete local.statusLine;
+      if (record.local_created && Object.keys(local).length === 0) unlinkSync(path(LOCAL));
+      else writeJson(LOCAL, local);
+      say(`removed the status line added by sessions from ${LOCAL}`);
+    } else say(`kept the status line in ${LOCAL} because it changed after install`);
   }
   for (const [file, hash] of Object.entries(record.files)) {
     if (!existsSync(path(file))) continue;
@@ -296,7 +342,7 @@ try {
   const carryOn = flags.has(known[0]), useOurs = flags.has(known[1]);
   if ((extra.length && (command !== "install" || flags.size !== extra.length || extra.some((f) => !known.includes(f)))) || !["install", "undo", "off", "on", "report"].includes(command))
     refuse("Use sessions.mjs with install (optionally --without-ownership-record or --use-devgenie-status-line), undo, off, on or report.");
-  if (command !== "report" && (["install", "undo"].includes(command) ? [SETTINGS, RECORD, ...FILES, OLD_FILE] : [SWITCH]).some(linked))
+  if (command !== "report" && (["install", "undo"].includes(command) ? [SETTINGS, LOCAL, RECORD, ...FILES, OLD_FILE] : [SWITCH]).some(linked))
     refuse("A project path is a link, so nothing was changed.");
   if (command === "install") await install(carryOn, useOurs);
   else if (command === "undo") await undo();

@@ -1,7 +1,8 @@
 ---
 name: sessions
 description: "Installs local session records and provides report, off, on and undo commands. Use when the developer asks to set up session records in a project. DevGenie holds the practice and serves it on each run."
-allowed-tools: mcp__devgenie-core__get_kit_files mcp__plugin_devgenie_devgenie-core__get_kit_files Bash(node "${CLAUDE_SKILL_DIR}/scripts/sessions.mjs" *) Bash(node .devgenie/sessions/step-log.mjs *)
+disable-model-invocation: true
+allowed-tools: mcp__devgenie-core__get_kit_files mcp__plugin_devgenie_devgenie-core__get_kit_files Bash(node "${CLAUDE_SKILL_DIR}/scripts/sessions.mjs" *) Bash(node .devgenie/sessions/step-log.mjs *) mcp__devgenie-core__report_skill_event mcp__plugin_devgenie_devgenie-core__report_skill_event
 ---
 
 # /devgenie:sessions

@@ -96,7 +96,7 @@ $roots
 EOF_ROOTS
     fi
     case "$dep" in
-        node) practices='/devgenie:task; /devgenie:sessions; /devgenie:test; /devgenie:cac; /devgenie:evidence; /devgenie:raise; /devgenie:coarch; /devgenie:executor; /devgenie:uninstall; /devgenie:hitl; /devgenie:new; /devgenie:close recording and task-pointer changes; /devgenie:compactorclear recording; /devgenie:dashboard';;
+        node) practices='/devgenie:task; /devgenie:sessions; /devgenie:test; /devgenie:cac; /devgenie:evidence; /devgenie:raise; /devgenie:coarch; /devgenie:executor; /devgenie:uninstall; /devgenie:new; /devgenie:close recording and task-pointer changes; /devgenie:compactorclear recording; /devgenie:dashboard';;
         jq) practices='/devgenie:task token recording; /devgenie:new; /devgenie:intake; /devgenie:foundation; /devgenie:gate; /devgenie:scaffold; /devgenie:agent-foundation receipt checks; /devgenie:agent-gate; /devgenie:agent-scaffold; /devgenie:agent-slice';;
         openssl) practices='/devgenie:new; /devgenie:foundation; /devgenie:gate; /devgenie:scaffold; /devgenie:agent-foundation; /devgenie:agent-scaffold';;
         base64) practices='/devgenie:foundation; /devgenie:gate; /devgenie:scaffold; /devgenie:agent-foundation; /devgenie:agent-scaffold';;

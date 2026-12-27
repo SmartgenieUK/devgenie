@@ -1,7 +1,8 @@
 ---
 name: account
 description: "Explicit invocation /devgenie:account shows your server-resolved account summary and plan links."
-allowed-tools: [Bash]
+disable-model-invocation: true
+allowed-tools: [Bash, "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements"]
 ---
 
 # /devgenie:account

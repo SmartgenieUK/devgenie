@@ -2,7 +2,7 @@
 name: raise
 description: Keeps a project's plain change and bug records. Fetches the DevGenie records kit from the server, installs it into the project and follows its steps. Use when a developer wants to raise a change request or log a bug as a record file.
 disable-model-invocation: true
-allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
+allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:raise

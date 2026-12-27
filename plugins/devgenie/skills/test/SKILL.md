@@ -1,7 +1,8 @@
 ---
 name: test
 description: "Sets up and runs a project's test gate, keeps a local record of test runs, guards git commits while tests fail, and has Claude write the failing test first. Use when the developer asks to run the tests, to start test-first work in a project, or to stop commits while tests fail. DevGenie holds the practice and serves it on each run."
-allowed-tools: Write mcp__devgenie-core__get_kit_files mcp__plugin_devgenie_devgenie-core__get_kit_files Bash(node *install.mjs*) Bash(node .devgenie/test-gate.mjs*)
+disable-model-invocation: true
+allowed-tools: Write mcp__devgenie-core__get_kit_files mcp__plugin_devgenie_devgenie-core__get_kit_files Bash(node *install.mjs*) Bash(node .devgenie/test-gate.mjs*) mcp__devgenie-core__report_skill_event mcp__plugin_devgenie_devgenie-core__report_skill_event
 ---
 
 # /devgenie:test

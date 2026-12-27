@@ -1,7 +1,7 @@
 ---
 name: task
 description: Files each Claude Code session's token spend under the piece of work it belongs to. Use when the user wants to set up, change or check the active task in a project, asks what a task has cost, or says tokens are filed under the wrong work. Fetches the task kit from DevGenie, installs the session-start warning and ledger hooks into the project, and reports sessions and tokens per task.
-allowed-tools: Bash(node *task.mjs *), mcp__devgenie__get_kit_files
+allowed-tools: [Write, 'Bash(node "${CLAUDE_SKILL_DIR}/scripts/task.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # Active task pointer

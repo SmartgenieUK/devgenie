@@ -7,6 +7,8 @@ import path from "node:path";
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]).replace(/:(?=\/\/)/g, "&#58;");
 const fileCount = (files) => Array.isArray(files) ? files.length : files && typeof files === "object" ? Object.keys(files).length : "unavailable";
 const healthy = (h) => h.state === "ok" && !h.malformed && !h.unsupported && !h.incompleteTail;
+// A source never written (a practice not installed, or nothing recorded yet) is absent, not a fault.
+const fault = (h) => h.state !== "missing" && !healthy(h);
 const warning = "Source incomplete/unavailable";
 const cells = (values) => values.map((v) => `<td>${escape(v)}</td>`).join("");
 
@@ -318,11 +320,12 @@ ${noteList(notes)}${latest.size ? `<table><thead><tr><th>Brief</th><th>Latest st
 function render(events, ownership, ledger, records, readiness, files, settings, intake) {
   const rows = events.rows; // rule: dashboard-all-rows
   const sources = Object.entries(events.health); // rule: dashboard-all-health
-  const attention = sources.filter(([, h]) => !healthy(h));
+  const attention = sources.filter(([, h]) => fault(h));
   const practices = ownership.ok ? Object.entries(ownership.practices) : null;
-  const needingAttention = attention.length + (ownership.health.state === "ok" ? 0 : 1);
+  const ownershipFault = !["ok", "missing"].includes(ownership.health.state);
+  const needingAttention = attention.length + (ownershipFault ? 1 : 0);
   const summary = `Recorded events: ${rows.length}; recorded practices: ${practices ? practices.length : "unavailable"}; sources needing attention: ${needingAttention}`;
-  const healthRows = sources.map(([name, h]) => `<tr>${cells([name, h.state, h.malformed, h.unsupported, h.incompleteTail, h.reason])}</tr>`).join("\n");
+  const healthRows = sources.map(([name, h]) => `<tr>${cells([name, h.state, h.malformed ?? "", h.unsupported ?? "", h.incompleteTail ?? "", h.reason ?? ""])}</tr>`).join("\n");
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.component)) groups.set(row.component, new Map());
@@ -352,11 +355,11 @@ details { margin: 1rem 0; padding: .75rem; border: 1px solid #aaa; } summary { c
 </style></head><body><h1>DevGenie local dashboard</h1><p>Generated: ${escape(new Date().toISOString())}</p>
 <p>Snapshot of recorded observations; not proof that every operation was recorded</p><p>${escape(summary)}</p>
 <h2>Source health</h2><table><thead><tr><th>Source</th><th>State</th><th>Malformed</th><th>Unsupported</th><th>Incomplete tail</th><th>Reason</th></tr></thead><tbody>${healthRows}</tbody></table>
-<h3>Ownership snapshot health</h3><table><thead><tr><th>Source</th><th>State</th><th>Reason</th></tr></thead><tbody><tr>${cells(["ownership.json", ownership.health.state, ownership.health.reason])}</tr></tbody></table>
+<h3>Ownership snapshot health</h3><table><thead><tr><th>Source</th><th>State</th><th>Reason</th></tr></thead><tbody><tr>${cells(["ownership.json", ownership.health.state, ownership.health.reason ?? ""])}</tr></tbody></table>
 <h2>Event history (${rows.length})</h2>${attention.length ? `<p>${warning}</p><ul>${attention.map(([name, h]) => `<li>${escape(name)}: ${escape(h.reason || h.state)}</li>`).join("")}</ul>` : ""}
 ${history || "<p>No supported events recorded in this snapshot.</p>"}
 <h2>Ownership inventory</h2><p>Recorded ownership only; legacy or unrecorded installations may exist</p>
-${ownership.health.state === "ok" ? "" : `<p>${warning}: ${escape(ownership.health.reason)}</p>`}
+${ownership.health.state === "ok" ? "" : `<p>${ownershipFault ? `${warning}: ` : ""}${escape(ownership.health.reason ?? ownership.health.state)}</p>`}
 <p>Recorded practices: ${practices ? practices.length : "unavailable"}</p>
 ${practices?.length ? `<table><thead><tr><th>Practice</th><th>File count</th></tr></thead><tbody>${inventory}</tbody></table>` : `<p>${practices ? "No practices recorded in this snapshot" : "Recorded practices unavailable"}</p>`}
 ${setupPanel(events)}

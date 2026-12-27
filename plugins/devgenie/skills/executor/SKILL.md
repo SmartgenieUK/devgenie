@@ -3,7 +3,7 @@ name: executor
 description: Starts this session as the builder window of two-window working, fetching the role's instructions from DevGenie and then building one issued brief from docs/briefs/. Use when a developer has an issued brief to build, or asks this session to build, resume or re-read a brief.
 disable-model-invocation: true
 argument-hint: "[brief, for example 003-add-login]"
-allowed-tools: [Read, 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files"]
+allowed-tools: [Read, 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:executor

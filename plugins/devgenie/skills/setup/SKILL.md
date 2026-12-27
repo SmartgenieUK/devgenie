@@ -1,7 +1,8 @@
 ---
 name: setup
 description: "Idempotent first-run preflight for DevGenie (/devgenie:setup). Checks the Claude Code version, reports each dependency honestly (never 'missing' for something installed-but-stale), detects a stale session that needs a restart, tells you how to sign in with Claude Code's own /mcp Authenticate, then confirms your account resolves against the server. Safe to re-run; holds no methodology and never handles a credential itself."
-allowed-tools: [Bash]
+disable-model-invocation: true
+allowed-tools: [Bash, "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements"]
 ---
 
 # /devgenie:setup — get a new machine ready for DevGenie

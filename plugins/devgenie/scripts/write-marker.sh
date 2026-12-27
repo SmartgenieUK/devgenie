@@ -48,9 +48,27 @@ if [ "$kind" = gate ]; then
 else
   jq -e '.marker | type == "object" and (.verdict | IN("PASS", "CONDITIONAL", "FAIL")) and (.grade | type == "string")
     and (.independent | type == "boolean") and (.date | type == "string")' "$resp" >/dev/null 2>&1 ||
-    refuse "the response carries no Tier-2 gate marker (an error, or fields missing)"
+    refuse "the response carries no agent gate marker (an error, or fields missing)"
   jq '.marker' "$resp" >"$raw" || refuse "the marker could not be built"
 fi
 tr -d '\r' <"$raw" >"$tmp" || refuse "the marker could not be built"
 mv -f "$tmp" "$out"
 printf '%s\n' "DEVGENIE: wrote $out."
+
+# BUG-97: the marker is a git-tracked record (methodology ARCH section 7), so it is committed here with the response it
+# was copied from, and nothing else: a path-limited commit leaves whatever the developer staged staged. Outside a git
+# work tree nothing more happens. A commit that cannot be made leaves the marker written and says so; it never fails.
+# --literal-pathspecs: the two names are files, never patterns, so a name such as response[1].json selects only itself.
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+not_committed() {
+  printf '%s\n' "DEVGENIE: $out was written but not committed ($1) — commit $out and $resp before /devgenie:slice." >&2
+  exit 0
+}
+git --literal-pathspecs add -- "$out" "$resp" >/dev/null 2>&1 || not_committed "git could not stage them"
+if git --literal-pathspecs diff --cached --quiet -- "$out" "$resp" 2>/dev/null; then
+  printf '%s\n' "DEVGENIE: $out was already committed."
+  exit 0
+fi
+verdict="$(jq -r '.verdict' "$out" 2>/dev/null || true)"
+git --literal-pathspecs commit -q -m "docs: $kind marker ($verdict)" -- "$out" "$resp" >/dev/null 2>&1 || not_committed "git refused the commit"
+printf '%s\n' "DEVGENIE: committed $out and $resp."

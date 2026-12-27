@@ -178,11 +178,13 @@ case "$phase" in
   slice)
     [ -d contracts ] || block "no contracts/ directory — run /devgenie:scaffold first."
     [ -s docs/TASK_INDEX.md ] || block "docs/TASK_INDEX.md is missing or empty."
-    [ -z "$(git status --porcelain)" ] || block "working tree is not clean — commit or stash before a slice (Definition of Ready)."
+    # The token ledger, that exact file only, is left out: its session-end row is written after the session's last
+    # commit and rides in the slice's own commit (owner ruling HITL-204, BUG-97).
+    [ -z "$(git status --porcelain | grep -v -x '.. metrics/token-ledger[.]jsonl')" ] || block "working tree is not clean — commit or stash before a slice (Definition of Ready)."
     ok ;;
   agent-foundation)
-    # Tier-2 analogue of `foundation` (run by agent-gate): the eval spec AND agent spec must
-    # exist & be non-empty before the Tier-2 gate can rate them. Filenames are
+    # agent analogue of `foundation` (run by agent-gate): the eval spec AND agent spec must
+    # exist & be non-empty before the agent gate can rate them. Filenames are
     # <agent>.eval-spec.json / <agent>.agent-spec.json (agent-id varies) — accept any.
     # Presence only; schema conformance is rate_agent_foundation's job, server-side.
     have_eval=""
@@ -199,20 +201,20 @@ case "$phase" in
     [ -n "$have_agent" ] || block "no <agent>.agent-spec.json — run /devgenie:agent-foundation first (nothing to rate)."
     ok ;;
   agent-scaffold)
-    # Tier-2 crown jewel: cannot scaffold an agent until an INDEPENDENT Tier-2 gate recorded
+    # Key agent rule: cannot scaffold an agent until an INDEPENDENT agent gate recorded
     # a PASS (analogue of `scaffold`). Reads .devgenie/agent-gate.json.
     command -v jq >/dev/null 2>&1 || block "jq is required but not installed — install it (macOS: brew install jq · Windows: winget install jqlang.jq · Linux: apt-get install jq)."
-    # CR-223 item 2 (HITL-022): a passed Tier-2 gate does not prove a verified intake, so agent-scaffold checks the
+    # CR-223 item 2 (HITL-022): a passed agent gate does not prove a verified intake, so agent-scaffold checks the
     # intake receipt itself, before the agent gate, as the scaffold arm does.
     intake_receipt
-    [ -s .devgenie/agent-gate.json ] || block "no Tier-2 rating-gate result — run /devgenie:agent-gate in a fresh session first."
+    [ -s .devgenie/agent-gate.json ] || block "no agent rating-gate result — run /devgenie:agent-gate in a fresh session first."
     v="$(jq -r '.verdict // empty' .devgenie/agent-gate.json)"
     ind="$(jq -r '.independent // empty' .devgenie/agent-gate.json)"
-    [ "$v" = "PASS" ] || block "Tier-2 gate verdict is '$v', not PASS — address the scorecard in /devgenie:agent-foundation."
-    [ "$ind" = "true" ] || block "Tier-2 gate result is not marked independent — re-run /devgenie:agent-gate in a fresh session."
+    [ "$v" = "PASS" ] || block "agent gate verdict is '$v', not PASS — address the scorecard in /devgenie:agent-foundation."
+    [ "$ind" = "true" ] || block "agent gate result is not marked independent — re-run /devgenie:agent-gate in a fresh session."
     ok ;;
   agent-slice)
-    # Ready to run the prompt->eval->revise loop: the Tier-2 Phase-0 scaffold must exist — an
+    # Ready to run the prompt->eval->revise loop: the agent scaffold must exist — an
     # eval harness runner AND a versioned prompt (prompt v1.0). The server's scaffold_agent writes the
     # runner at evals/run-evals.sh; evals/<agent>/run-evals.sh is the pre-0.3.0 layout.
     have_runner=""

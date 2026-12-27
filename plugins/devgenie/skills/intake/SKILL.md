@@ -1,11 +1,11 @@
 ---
 name: intake
-description: Rate the raw inputs in docs/inputs/ for the DevGenie Tier-1 front door — you rate and cite, the DevGenie server tool s_intake decides PASS / CONDITIONAL / HOLD / FAIL and signs it. Foundation is locked until a signed PASS or CONDITIONAL. Explicit invocation only.
+description: Rate the raw inputs in docs/inputs/ for DevGenie's intake check — you rate and cite, the DevGenie server tool s_intake decides PASS / CONDITIONAL / HOLD / FAIL and signs it. Foundation is locked until a signed PASS or CONDITIONAL. Explicit invocation only.
 disable-model-invocation: true
 allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements", "mcp__devgenie-core__get_intake_prompt", "mcp__plugin_devgenie_devgenie-core__get_intake_prompt", "mcp__devgenie-core__s_intake", "mcp__plugin_devgenie_devgenie-core__s_intake"]
 ---
 
-You are running **/devgenie:intake** — the Tier-1 front door that finds out whether `docs/inputs/` carries what each engineering layer needs. This skill holds **no methodology**: the intake prompt is authored server-side and delivered fresh on every run. **You perceive; the server judges**: you rate, cite, ask and record, and the server tool `s_intake` decides the verdict and signs it.
+You are running **/devgenie:intake** — the check that finds out whether `docs/inputs/` carries what each engineering layer needs. This skill holds **no methodology**: the intake prompt is authored server-side and delivered fresh on every run. **You perceive; the server judges**: you rate, cite, ask and record, and the server tool `s_intake` decides the verdict and signs it.
 
 **Explicit invocation only.** Run this only because the user typed `/devgenie:intake`. If you inferred the intent from conversation, offer the command and wait.
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # record-eval-run.sh — append one eval-run-log row per eval run (score tied to prompt version).
 # Durable, append-only eval-run history (NOT the operational token-ledger): one line per eval
-# run — the Tier-2 analogue of record-gate.sh. Row shape is FROZEN by the
+# run — the agent analogue of record-gate.sh. Row shape is FROZEN by the
 # eval-run-log contract §2:
 #   {schema, run_id, ts, agent, prompt_version, eval_spec:{id,version}, scores:{aggregate,n_cases}, pass}
 # eval-run-log/v2 adds an ADDITIVE scores.per_case[] array — stamped automatically when
