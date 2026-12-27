@@ -14,12 +14,13 @@
    /plugin install devgenie@smartgenie
    ```
 
-3. Run `/devgenie:setup` in Claude Code. It checks your machine. Then run `/mcp`, choose `plugin:devgenie:devgenie-core`, select **Authenticate** and sign in with the account from step 1 in the browser that opens. Claude Code keeps and refreshes the sign-in for you. Over SSH, run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal instead (Claude Code 2.1.186 or later), open the link it prints on any device, and paste back the address the browser ends on.
-4. Run `/devgenie:new` to start a project.
+3. In Claude Code, run `/mcp`, choose `plugin:devgenie:devgenie-core`, select **Authenticate** and sign in with the account from step 1 in the browser that opens. Claude Code keeps and refreshes the sign-in for you. Over SSH, run `claude mcp login plugin:devgenie:devgenie-core --no-browser` in the SSH terminal instead (Claude Code 2.1.186 or later), open the link it prints on any device, and paste back the address the browser ends on.
+4. Run `/devgenie:setup`. It checks your machine and your sign-in, and tells you which plan you are on.
+5. Run `/devgenie:new` to start a project.
 
 Requires **Claude Code ≥ v2.1.154** and network access — DevGenie runs against the hosted `devgenie-core` backend.
 
-Lite is free and covers `/devgenie:setup` and `/devgenie:new`. Pro is the upgrade: it adds intake, foundation, the rating gate, scaffolding and slices, and the audit trail. Choose Pro at <https://devgenie.smartgenie.co.uk/portal> when you want it.
+Lite is free and covers `/devgenie:setup`, `/devgenie:account`, `/devgenie:help`, `/devgenie:new`, `/devgenie:status` and the starter kit commands; `/devgenie:help` lists them all. Pro is the upgrade: it adds intake, foundation, the rating gate, scaffolding and slices, and the audit trail. Choose Pro at <https://devgenie.smartgenie.co.uk/portal> when you want it.
 
 ### Already added SmartgenieUK/devgenie before?
 
