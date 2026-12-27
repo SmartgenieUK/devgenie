@@ -1,10 +1,10 @@
 // test/signin-plugin.mjs — CR-243 slice 2 (0.3.24): sign in through Claude Code's own /mcp Authenticate.
 // CR-265 (0.3.26): the session logo and setup's first step are POSIX sh; the Node versions are gone.
-// CR-261 (0.3.28, owner ruling HITL-119 "a"): the entry carries exactly one static header, X-DevGenie-Plugin-Version,
-// equal to plugin.json's version; any other header, a headersHelper or a client secret is refused.
+// 0.3.33: the entry's one header holds a fixed value that never changes; any other header, a headersHelper or a
+// client secret is refused.
 //
 // Pins the server entry (an oauth block with exactly the four values of the pre-registered public client, the one
-// version header, no headersHelper, no other header, no client secret), the absence of the removed sign-in scripts, the setup text
+// fixed header, no headersHelper, no other header, no client secret), the absence of the removed sign-in scripts, the setup text
 // (/mcp, Authenticate, no own-terminal sign-in command), the session logo, and the release version.
 // No network, no node_modules, no real sign-in.
 //   node test/signin-plugin.mjs
@@ -42,13 +42,10 @@ check("the entry has only type, url, headers and oauth", JSON.stringify(Object.k
 check("the oauth block is exactly the public client's four values",
   JSON.stringify(entry.oauth) === JSON.stringify(OAUTH), JSON.stringify(entry.oauth));
 const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
-const VERSION_HEADER = "X-DevGenie-Plugin-Version";
-const headers = entry.headers;
-check(`headers are exactly ${VERSION_HEADER} (no other header, no Authorization or Bearer)`,
-  headers !== null && typeof headers === "object" && !Array.isArray(headers)
-    && JSON.stringify(Object.keys(headers)) === JSON.stringify([VERSION_HEADER]), JSON.stringify(headers));
-check(`${VERSION_HEADER} equals plugin.json's version`, headers?.[VERSION_HEADER] === plugin.version,
-  `${headers?.[VERSION_HEADER]} vs ${plugin.version}`);
+// Claude Code files a login under a hash of type, url and headers: change this name or value and every customer is signed out.
+const HEADERS = { "X-DevGenie-Plugin-Version": "not-sent" };
+check("headers are exactly the one fixed header, whatever the plugin version", JSON.stringify(entry.headers) === JSON.stringify(HEADERS),
+  JSON.stringify(entry.headers));
 check("no headersHelper, no client secret, no Bearer",
   !("headersHelper" in entry) && !/secret|bearer|"authorization"/i.test(JSON.stringify(mcp)));
 
