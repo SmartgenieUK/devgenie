@@ -8,6 +8,7 @@ Release date: not set.
 - **Changed: the sign-in page asks for your email address.** A Gmail address goes on to Google; for any other address we email you a 6-digit code. If you already have a DevGenie account, use the same email address and you keep your account and plan. `/devgenie:setup`, `/devgenie:account` and `/devgenie:update` now describe this page.
 - **Fixed: a plugin update no longer signs you out.** The plugin sent its version number in its connection settings, and Claude Code asks for a new sign-in whenever that part of the settings changes. It now sends the same fixed word in every release, so after the one sign-in above, later updates keep your login.
 - **Changed: the plugin no longer reports its version number with each request.** Only `/devgenie:feedback` still includes it, in the note it shows you before sending. `/devgenie:setup` and `/devgenie:account` still tell you when an update is ready.
+- **Fixed: `/devgenie:agent-scaffold` runs only on an agent gate PASS that DevGenie signed for your two spec files as they are now.** A result written or edited by hand, or left over from before a spec changed, stops with one line that says what to run. If your agent gate result was recorded before this release, run `/devgenie:agent-gate` once more in a fresh session. `/devgenie:agent-gate` also stops before the rating if a spec holds something that cannot be compared exactly, such as a number with more than 17 digits, and says how to fix it.
 
 ## 0.3.32
 

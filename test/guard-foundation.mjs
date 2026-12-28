@@ -311,6 +311,31 @@ console.log("\n[CR-223] R: v2 (what today's server signs) and v3 receipts both v
   r = guard(fx3("pass"));
   check("a v3 receipt does not verify against the version-2 key alone (the key set verifies)", rerun(r, NOT_VERIFY), show(r));
 }
+
+console.log("\n[BUG-77] agent-foundation refuses, before the rating, a spec that jq and the server could read differently\n");
+{
+  // agent-foundation checks presence and the raw text only; it reads no intake result. Made-up minimal specs.
+  function agentFoundation(files) {
+    const proj = join(work, `proj${n++}`);
+    mkdirSync(proj, { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(proj, name), text);
+    const res = spawnSync("bash", [join(root, "scripts", "guard.sh").replace(/\\/g, "/"), "agent-foundation"], { cwd: proj, encoding: "utf8" });
+    return { code: res.status, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
+  }
+  const SPECS = { "sample.eval-spec.json": '{"name": "sample", "items": [1, 2.5]}', "sample.agent-spec.json": '{"name": "sample"}' };
+  r = agentFoundation(SPECS);
+  check("agent-foundation: two plain specs pass", unlocks(r, "agent-foundation"), show(r));
+  r = agentFoundation({ "sample.agent-spec.json": '{"name": "sample"}' });
+  check("agent-foundation: no eval spec blocks", blocks(r, "no <agent>.eval-spec.json"), show(r));
+  r = agentFoundation({ ...SPECS, "sample.agent-spec.json": '{"id": 123456789012345678}' });
+  check("agent-foundation: a number with more than 17 digits blocks", blocks(r, "sample.agent-spec.json has a number with more than 17 digits"), show(r));
+  r = agentFoundation({ ...SPECS, "sample.eval-spec.json": '{"name": sample}' });
+  check("agent-foundation: a word outside the quotes blocks", blocks(r, "sample.eval-spec.json is not JSON (something outside the quotes"), show(r));
+  r = agentFoundation({ ...SPECS, "sample.eval-spec.json": '{"name": "sa\0mple"}' });
+  check("agent-foundation: a NUL byte blocks", blocks(r, "sample.eval-spec.json holds a NUL byte"), show(r));
+  r = agentFoundation({ ...SPECS, "sample.eval-spec.json": '{"name": "a \\"quoted\\" 123456789012345678 word"}' });
+  check("agent-foundation: digits and words inside a string with escaped quotes pass", unlocks(r, "agent-foundation"), show(r));
+}
 try { rmSync(work, { recursive: true, force: true }); } catch { /* best-effort scratch cleanup */ }
 console.log(failures ? `\nGUARD-FOUNDATION: FAIL (${failures} failed, ${passed} passed)` : `\nGUARD-FOUNDATION: OK (${passed} passed)`);
 process.exit(failures ? 1 : 0);
