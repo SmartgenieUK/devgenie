@@ -166,12 +166,12 @@ console.log("\n[4] agent-gate: the written marker passes the unchanged guard");
 // and the guard checks both; the specs are made-up and minimal.
 const SPECS = { "sample.eval-spec.json": '{"items": [1]}', "sample.agent-spec.json": '{"name": "sample"}' };
 const specSha = (t) => createHash("sha256").update(JSON.stringify(JSON.parse(t))).digest("hex"); // one key each: already sorted
-const agentFields = { verdict: "PASS", grade: "A", date: "2026-10-24", independent: true, receipt_id: "rcpt_x",
+const agentFields = { verdict: "PASS", grade: "g1", date: "2026-10-24", independent: true, receipt_id: "rcpt_x",
   eval_spec_sha256: specSha(SPECS["sample.eval-spec.json"]), agent_spec_sha256: specSha(SPECS["sample.agent-spec.json"]) };
 const agentMarker = { ...agentFields, signature: sign("sha256", Buffer.from(JSON.stringify(["devgenie-agent-gate", 1, agentFields.verdict,
   agentFields.grade, agentFields.independent, agentFields.date, agentFields.receipt_id, agentFields.eval_spec_sha256,
   agentFields.agent_spec_sha256])), key.privateKey).toString("base64") };
-const agentResponse = { verdict: "PASS", tier: "agent", grade: "A", elements: [], marker: agentMarker, audit: { receipt_id: "rcpt_x" }, metering: null };
+const agentResponse = { verdict: "PASS", tier: "agent", grade: "g1", elements: [], marker: agentMarker, audit: { receipt_id: "rcpt_x" }, metering: null };
 w = runWriter(["agent-gate", ".devgenie/agent-gate-response.json"], "agent-gate-response.json", agentResponse);
 check("write-marker.sh agent-gate exits 0", w.code === 0, w.out);
 const aw = markerAt(w.proj, "agent-gate.json");
