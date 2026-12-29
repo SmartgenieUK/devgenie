@@ -36,6 +36,13 @@ function check(name, cond, detail = "") {
 const mcp = JSON.parse(read("plugins/devgenie/.mcp.json"));
 const servers = Object.keys(mcp.mcpServers || {});
 const entry = mcp.mcpServers?.["devgenie-core"] || {};
+// Git for Windows checks text out with CRLF by default, which breaks a shell script: every shipped .sh must be pinned to LF.
+{
+  const git = (...args) => spawnSync("git", args, { cwd: REPO, encoding: "utf8" });
+  const scripts = git("ls-files", "--", "*.sh").stdout.split("\n").filter(Boolean);
+  const loose = git("check-attr", "eol", "--", ...scripts).stdout.split("\n").filter((line) => line && !line.endsWith(": eol: lf"));
+  check("every shell script keeps LF line endings on Windows", scripts.length > 0 && loose.length === 0, `${scripts.length} scripts, not pinned: ${loose.length}`);
+}
 check("one server, devgenie-core", servers.length === 1 && servers[0] === "devgenie-core");
 check("http to the DevGenie server", entry.type === "http" && entry.url === SERVER);
 check("the entry has only type, url, headers, headersHelper and oauth", JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(["headers", "headersHelper", "oauth", "type", "url"]),
