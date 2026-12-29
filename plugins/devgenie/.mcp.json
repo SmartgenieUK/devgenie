@@ -6,6 +6,7 @@
       "headers": {
         "X-DevGenie-Plugin-Version": "not-sent"
       },
+      "headersHelper": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/version-header.sh\"",
       "oauth": {
         "clientId": "devgenie-claude-code",
         "callbackPort": 33418,
