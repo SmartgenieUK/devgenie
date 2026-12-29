@@ -84,13 +84,13 @@ and short answers to the solution questions. For a salvage project it also sends
 each part, a short name, a keep, fix or rebuild call, whether it has a security finding, and the file names and lines
 it cites.
 
-**Updating from plugin 0.3.6.** Update the plugin (`/plugin marketplace update smartgenie`, then
-`/plugin install devgenie@smartgenie`), restart Claude Code and run `/devgenie:intake` once. An intake result recorded
+**Updating from plugin 0.3.6.** Update the plugin (`claude plugin marketplace update smartgenie`, then
+`claude plugin update devgenie@smartgenie`, in a terminal), restart Claude Code and run `/devgenie:intake` once. An intake result recorded
 before 0.3.7 is not signed, so foundation, agent-foundation, the gate, scaffold and agent-scaffold ask for that one
 re-run the next time a project reaches them. A project that does not run any of these again is not affected.
 
-**Updating from plugin 0.3.7.** Update the plugin (`/plugin marketplace update smartgenie`, then
-`/plugin install devgenie@smartgenie`) and restart Claude Code. Plugin 0.3.7 cannot check the intake results DevGenie
+**Updating from plugin 0.3.7.** Update the plugin (`claude plugin marketplace update smartgenie`, then
+`claude plugin update devgenie@smartgenie`, in a terminal) and restart Claude Code. Plugin 0.3.7 cannot check the intake results DevGenie
 signs after its intake update: foundation, agent-foundation, the gate and scaffold refuse them with "the intake
 result's receipt does not verify", although they are genuine. After updating, run the command again; you do not need
 to run intake again. Plugin 0.3.8 also accepts intake results signed while you used 0.3.7. It also checks the intake
