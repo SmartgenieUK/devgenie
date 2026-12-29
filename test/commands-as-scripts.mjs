@@ -181,6 +181,10 @@ check("templates/project-metrics/record-eval-run.sh exists",
   existsSync(join(PLUGIN, "templates", "project-metrics", "record-eval-run.sh")));
 check("skills/agent-scaffold names ${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh with agent-scaffold",
   skill("agent-scaffold").includes('sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" agent-scaffold') && !skill("agent-scaffold").includes('bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh"'));
+// BUG-77 (0.3.33): the guard checks the signed agent gate result against the named agent's two spec files, so the skill
+// gives it the agent's name; without one, a project with two agents is refused.
+check("skills/agent-scaffold gives the guard the agent's name",
+  skill("agent-scaffold").includes('sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" agent-scaffold <agent>`, where `<agent>` is'));
 check("skills/agent-slice names ${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh with agent-slice",
   skill("agent-slice").includes('sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" agent-slice') && !skill("agent-slice").includes('bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh"'));
 check("skills/agent-slice names ${CLAUDE_PLUGIN_ROOT}/templates/project-metrics/record-eval-run.sh with --result verdict.json",

@@ -1,14 +1,15 @@
 // test/signin-plugin.mjs — CR-243 slice 2 (0.3.24): sign in through Claude Code's own /mcp Authenticate.
 // CR-265 (0.3.26): the session logo and setup's first step are POSIX sh; the Node versions are gone.
-// 0.3.33: the entry's one header holds a fixed value that never changes; any other header, a headersHelper or a
-// client secret is refused.
+// 0.3.33: the entry's one header holds a fixed value that never changes, and its one headersHelper, the version script,
+// sends the real version at each connection (BUG-103); any other header or helper, no helper, or a client secret is refused.
 //
 // Pins the server entry (an oauth block with exactly the four values of the pre-registered public client, the one
-// fixed header, no headersHelper, no other header, no client secret), the absence of the removed sign-in scripts, the setup text
+// fixed header, the version headersHelper, no other header, no client secret), the absence of the removed sign-in scripts, the setup text
 // (/mcp, Authenticate, no own-terminal sign-in command), the session logo, and the release version.
 // No network, no node_modules, no real sign-in.
 //   node test/signin-plugin.mjs
 import { readFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,7 +38,7 @@ const servers = Object.keys(mcp.mcpServers || {});
 const entry = mcp.mcpServers?.["devgenie-core"] || {};
 check("one server, devgenie-core", servers.length === 1 && servers[0] === "devgenie-core");
 check("http to the DevGenie server", entry.type === "http" && entry.url === SERVER);
-check("the entry has only type, url, headers and oauth", JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(["headers", "oauth", "type", "url"]),
+check("the entry has only type, url, headers, headersHelper and oauth", JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(["headers", "headersHelper", "oauth", "type", "url"]),
   Object.keys(entry).join(","));
 check("the oauth block is exactly the public client's four values",
   JSON.stringify(entry.oauth) === JSON.stringify(OAUTH), JSON.stringify(entry.oauth));
@@ -46,8 +47,16 @@ const plugin = JSON.parse(read("plugins/devgenie/.claude-plugin/plugin.json"));
 const HEADERS = { "X-DevGenie-Plugin-Version": "not-sent" };
 check("headers are exactly the one fixed header, whatever the plugin version", JSON.stringify(entry.headers) === JSON.stringify(HEADERS),
   JSON.stringify(entry.headers));
-check("no headersHelper, no client secret, no Bearer",
-  !("headersHelper" in entry) && !/secret|bearer|"authorization"/i.test(JSON.stringify(mcp)));
+// BUG-103: the version travels in the helper's output, never in the entry, so the entry is the same in every release.
+const HELPER = 'sh "${CLAUDE_PLUGIN_ROOT}/scripts/version-header.sh"';
+check("the one headersHelper is exactly the version script; no client secret, no Bearer",
+  entry.headersHelper === HELPER && !/secret|bearer|"authorization"/i.test(JSON.stringify(mcp)), JSON.stringify(entry.headersHelper));
+{
+  const r = spawnSync("sh", [join(REPO, "plugins/devgenie/scripts/version-header.sh")], { encoding: "utf8",
+    env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: join(REPO, "plugins/devgenie") } });
+  check("the version script sends this release's version in the one header and exits 0",
+    r.status === 0 && r.stdout.trim() === JSON.stringify({ "X-DevGenie-Plugin-Version": plugin.version }), JSON.stringify([r.status, r.stdout, r.stderr]));
+}
 
 for (const p of ["scripts/signin-lib.mjs", "scripts/signin.mjs", "scripts/headers-helper.mjs",
   "scripts/session-logo.mjs", "skills/setup/setup.mjs"]) {
