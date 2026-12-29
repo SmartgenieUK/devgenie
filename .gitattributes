@@ -1,0 +1,2 @@
+# Shell scripts must keep LF line endings: with CRLF, the Git for Windows default, a shell cannot run them.
+*.sh text eol=lf
