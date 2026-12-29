@@ -20,7 +20,7 @@ function recordHistory(library, project, kind, practice) {
   }
 }
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, statSync, lstatSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, rmdirSync, readdirSync, statSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -138,6 +138,12 @@ async function install(kitDir, carryOn) {
   const settings = readSettings(); // refuses before any change when the file cannot be parsed
   const library = await loadLibrary();
   const prior = loadRecord(library, false) ?? {};
+  // The containers made here are recorded, so the sessions install knows them. An earlier claim holds only while an entry this
+  // install recorded is still in that container now; once the entry has gone, the container may be the developer's.
+  const hooksExisted = "hooks" in settings, endExisted = "SessionEnd" in (settings.hooks ?? {});
+  const stillIn = (event) => (prior.settings ?? []).some((s) => s.event === event && entriesOf(settings, s.event).some((h) => h.command === s.command));
+  const hooksKept = prior.hooks_created === true && (prior.settings ?? []).some((s) => stillIn(s.event));
+  const endKept = prior.end_created === true && stillIn("SessionEnd");
   // A .devgenie that is a file cannot hold anything, with or without the flag: refuse it plainly before the probe.
   if (existsSync(path(".devgenie")) && !statSync(path(".devgenie")).isDirectory()) refuse(".devgenie exists but is not a folder, so nothing was changed. Move it aside, then run this again."); // rule: dot-devgenie-folder
   const probe = library.ownershipWritable(proj); // rule: probe-before-write
@@ -263,6 +269,9 @@ async function install(kitDir, carryOn) {
   if (spawnSync("sh", ["-c", "command -v jq"], { stdio: "ignore" }).status !== 0) {
     done.push("warning: jq was not found, so the ledger hook writes nothing until it is installed (the session-start check and the report work without it)");
   }
+  if (prior.settings_created === true || !existsSync(path(".claude", "settings.json"))) manifest.settings_created = true;
+  if (hooksKept || (!hooksExisted && "hooks" in settings)) manifest.hooks_created = true;
+  if (endKept || (!endExisted && "SessionEnd" in (settings.hooks ?? {}))) manifest.end_created = true;
   mkdirSync(path(".claude"), { recursive: true });
   writeFileSync(path(".claude", "settings.json"), JSON.stringify(settings, null, 2) + "\n");
   written.add(".claude/settings.json");
@@ -326,10 +335,12 @@ async function uninstall() {
       }
     }
   }
+  let settingsGone = false; // the settings file this install created was removed, so its emptied .claude folder goes too
   if ((m.settings ?? []).length) {
     const settings = readSettings();
     for (const s of m.settings) removeEntry(settings, s.event, s.command);
-    writeFileSync(path(".claude", "settings.json"), JSON.stringify(settings, null, 2) + "\n");
+    if (m.settings_created === true && Object.keys(settings).length === 0) { rmSync(path(".claude", "settings.json"), { force: true }); settingsGone = true; }
+    else writeFileSync(path(".claude", "settings.json"), JSON.stringify(settings, null, 2) + "\n");
     say("settings: removed the entries install added");
   }
   for (const [f, hash] of Object.entries(m.files ?? {})) {
@@ -346,6 +357,7 @@ async function uninstall() {
   if (!dropped.ok) refuse(dropped.message);
   rmSync(MANIFEST(), { force: true });
   rmSync(path(".devgenie", "task-pointer.off"), { force: true });
+  for (const dir of [path(".claude", "hooks"), ...(settingsGone ? [path(".claude")] : [])]) if (existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
   if (!Object.hasOwn(owned.practices, "task")) recordHistory(library, proj, "remove", "task"); // rule: task-legacy-remove-history
   say("Left in place: metrics/token-ledger.jsonl and .devgenie/tasks.jsonl (your records).");
 }

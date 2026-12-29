@@ -21,7 +21,10 @@ export function readProjects() {
   const directory = join(homedir(), ".devgenie"), file = join(directory, "projects.json");
   const parent = info(directory);
   if (parent && (parent.isSymbolicLink() || !parent.isDirectory())) throw new Error("The project-list folder is linked or cannot be checked.");
-  const stat = info(file);
+  // No links left means another DevGenie command has just renamed a new list over this one; look again, a few
+  // times at most. Two or more links is a hard link and is still refused.
+  let stat = info(file);
+  for (let again = 0; stat?.nlink === 0 && again < 5; again++) stat = info(file);
   if (stat && (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1)) throw new Error("The project list is linked or cannot be checked.");
   let data = { version: 1, projects: [] };
   if (stat) {

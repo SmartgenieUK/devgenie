@@ -3,7 +3,7 @@ name: coarch
 description: Starts this session as the architect window of two-window working, fetching the role's instructions and the brief starter files from DevGenie and installing the starters in the project. Use when a developer wants to plan a change, write or issue a brief, or review a returned brief.
 disable-model-invocation: true
 argument-hint: "[what you want to work on]"
-allowed-tools: [Read, Write, 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
+allowed-tools: [Read, Write, 'Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" *)', 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/kit-fetch.mjs" *)', "mcp__devgenie-core__get_kit_files", "mcp__plugin_devgenie_devgenie-core__get_kit_files", "mcp__devgenie-core__report_skill_event", "mcp__plugin_devgenie_devgenie-core__report_skill_event"]
 ---
 
 # /devgenie:coarch
@@ -14,12 +14,17 @@ with, and hands the session over to them.
 1. Call `get_kit_files` (the bundled `devgenie-core` MCP server) with `practice: "coarch"`. If it returns an error
    envelope (`AUTH_INVALID`, `UPGRADE_REQUIRED`, `CORE_UNREACHABLE` and the like), show its message as written and
    stop; run `/devgenie:setup` if the developer is not signed in.
-2. Save the whole result, exactly as returned, to `.devgenie/kit/coarch.json` in the project with the Write tool.
-   Never retype or edit a body.
-3. Run `node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" install .devgenie/kit/coarch.json` from the project root. It writes each file the kit names that is not there yet, keeps existing files, records the whole result in `.devgenie/ownership.json` and removes the fetched input after success. Tell the developer if it created anything. If the script exits 3, show its message to the developer and ask which of its three choices they want; add `--without-ownership-record` to the same command only if they choose to carry on without fixing it.
-4. Follow the result's `instructions` for the rest of this session; they define the role. If the developer gave a
+2. Take `download_url`, `sha256` and `byte_count` from the start of the answer. Substitute only the complete HTTPS link
+   inside the quotes (letters, digits and `.:/-_?=` only). If missing or malformed, stop and report a sign-in or
+   server configuration problem. Never copy bodies or report the link.
+3. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit-fetch.mjs" standalone coarch '<download_url>'` from the project root.
+   The script verifies the download before saving `.devgenie/kit/coarch.json`. On refusal, declined permission or
+   failure, stop. For a failed download fetch a fresh link. If the script or plugin path is missing, advise updating
+   the plugin.
+4. Run `node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" install .devgenie/kit/coarch.json` from the project root. It writes each file the kit names that is not there yet, keeps existing files, records the whole result in `.devgenie/ownership.json` and removes the fetched input after success. Tell the developer if it created anything. If the script exits 3, show its message to the developer and ask which of its three choices they want; add `--without-ownership-record` to the same command only if they choose to carry on without fixing it.
+5. Follow the result's `instructions` for the rest of this session; they define the role. If the developer gave a
    topic with the command (`$ARGUMENTS`), pass it on as the first thing to work on.
-5. When the instructions say `briefs set <brief> <status>`, run
+6. When the instructions say `briefs set <brief> <status>`, run
    `node "${CLAUDE_PLUGIN_ROOT}/skills/coarch/scripts/briefs.mjs" set <brief> <status>` from the project root.
 
 To take the starter files out again, run

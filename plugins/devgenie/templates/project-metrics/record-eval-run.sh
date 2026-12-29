@@ -96,11 +96,12 @@ pillars_json="$(jq -c 'if has("pillars") then {pillars} else {} end' "$result_fi
 reliability_json="$(jq -c 'if has("reliability") then {reliability} else {} end' "$result_file")"
 
 # One append-only row, exactly the FROZEN §2 shape (no invented fields).
-# --argjson for scores (numbers) and pass (boolean) to preserve their JSON types.
+# The scores arrive on stdin, never as an argument: they grow with the dataset and an argument has a size limit.
+# --argjson for pass (boolean) to preserve its JSON type.
 # tr -d '\r' guards a native-Windows jq's CRLF output.
 pass_json="$(jq -r '.pass' "$result_file")"
 
-row="$(jq -nc \
+row="$(printf '%s\n' "$scores_json" | jq -nc \
   --arg schema "$schema" \
   --arg run_id "$run_id" \
   --arg ts "$ts" \
@@ -108,11 +109,10 @@ row="$(jq -nc \
   --arg prompt_version "$prompt_version" \
   --arg eval_spec_id "$eval_spec_id" \
   --arg eval_spec_version "$eval_spec_version" \
-  --argjson scores "$scores_json" \
   --argjson pass "$pass_json" \
   --argjson pillars "$pillars_json" \
   --argjson reliability "$reliability_json" \
-  '{schema:$schema, run_id:$run_id, ts:$ts, agent:$agent, prompt_version:$prompt_version,
+  'input as $scores | {schema:$schema, run_id:$run_id, ts:$ts, agent:$agent, prompt_version:$prompt_version,
     eval_spec:{id:$eval_spec_id, version:$eval_spec_version},
     scores:$scores, pass:$pass} + $pillars + $reliability')"
 { printf '%s\n' "$row" | tr -d '\r' || exit $?; } >> "$ledger" || exit 1

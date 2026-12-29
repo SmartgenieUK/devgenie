@@ -21,6 +21,9 @@ const REPORT_MODULE_REL = ".claude/hooks/evidence-report.mjs"; // this skill's r
 const SETTINGS_REL = ".claude/settings.json";
 const MANIFEST_REL = ".devgenie/evidence-gate/installed.json"; // the files this script wrote, so --remove takes only those
 const KIT_REL = ".devgenie/kit/evidence.json"; // the one place the skill saves the kit, checked by --check before it is written
+// The gate's per-session read receipts in the manifest's folder (the served gate's readsFile). The gate appends to them and keeps no
+// fingerprint, so an edit cannot be told apart: --remove names them and keeps them.
+const RECEIPT_NAME = /^reads-[A-Za-z0-9._-]+\.txt$/; // reads-<session id>.txt
 const HOOK_TIMEOUT_S = 10; // the gate finishes well inside this; Claude Code stops waiting after it
 // The three entries the gate needs: the event, its tool matcher (none for prompts), and the gate's mode.
 const ENTRIES = [
@@ -88,11 +91,11 @@ try {
   }
   // The manifest: the files this script wrote and the hook entries it added (a matching entry that was already there
   // before the first install is the developer's own, so it is never recorded and never removed).
-  let owned = [], ownedHooks = [];
+  let owned = [], ownedHooks = [], settingsCreated = false;
   if (fs.existsSync(manifestPath)) {
     let m = null;
     try { m = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch { /* reported below */ }
-    owned = m?.files; ownedHooks = m?.hooks;
+    owned = m?.files; ownedHooks = m?.hooks; settingsCreated = m?.settings_created === true;
     if (!Array.isArray(owned) || !owned.every(safeRel) || !Array.isArray(ownedHooks) || !ownedHooks.every((h) => ENTRIES.some((e) => e.mode === h))) {
       fail(`${MANIFEST_REL} is damaged; delete it by hand, then run this again.`);
     }
@@ -130,6 +133,10 @@ try {
   }
 
   // ---- then the change
+  // The project list /devgenie:uninstall reads: what was missing before DevGenie first wrote here.
+  if (!remove) {
+    try { await (await import(new URL("../../uninstall/scripts/projects.mjs", import.meta.url))).recordProject(project); } catch { /* never affects the install */ }
+  }
   const changes = [];
   if (remove) {
     for (const { event, matcher, mode } of ENTRIES) {
@@ -141,12 +148,26 @@ try {
       changes.push(`removed the ${event} hook from ${SETTINGS_REL}`);
       if (kept.length) hooks[event] = kept; else delete hooks[event];
     }
+    let settingsGone = false;
     if (changes.length) {
       if (Object.keys(hooks).length === 0) delete settings.hooks;
-      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+      // A settings file this skill created and that is now empty goes too.
+      if (settingsCreated && Object.keys(settings).length === 0) { fs.rmSync(settingsPath); settingsGone = true; changes.push(`deleted ${SETTINGS_REL}`); }
+      else fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
     }
     for (const rel of owned) if (fs.existsSync(at(rel))) { fs.rmSync(at(rel)); changes.push(`deleted ${rel}`); }
     if (fs.existsSync(manifestPath)) fs.rmSync(manifestPath);
+    // The gate's read receipts are named and kept (see RECEIPT_NAME).
+    const receipts = at(path.posix.dirname(MANIFEST_REL));
+    if (fs.existsSync(receipts) && fs.lstatSync(receipts).isDirectory()) for (const name of fs.readdirSync(receipts)) {
+      if (RECEIPT_NAME.test(name) && fs.lstatSync(path.join(receipts, name)).isFile()) changes.push(`kept ${path.posix.dirname(MANIFEST_REL)}/${name} (a read receipt; delete it by hand if you no longer want it)`);
+    }
+    // The folders those files emptied, deepest first; a folder holding anything else stays.
+    const emptied = new Set([...owned.map((rel) => path.posix.dirname(rel)), path.posix.dirname(MANIFEST_REL), ...(settingsGone ? [path.posix.dirname(SETTINGS_REL)] : [])]);
+    for (const rel of [...emptied].filter((d) => d !== ".").sort((a, b) => b.split("/").length - a.split("/").length)) {
+      if (fs.existsSync(at(rel)) && fs.readdirSync(at(rel)).length === 0) fs.rmdirSync(at(rel));
+    }
+    if (settingsGone && fs.existsSync(at(".claude")) && fs.readdirSync(at(".claude")).length === 0) fs.rmdirSync(at(".claude"));
   } else {
     const reportModule = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "evidence-report.mjs"), "utf8");
     const toWrite = [...kit.files, { path: REPORT_MODULE_REL, body: reportModule }];
@@ -188,14 +209,17 @@ try {
       changes.push(`added the ${event} hook (${mode}) to ${SETTINGS_REL}`);
       added = true;
     }
+    const created = settingsCreated || !fs.existsSync(settingsPath);
     if (added) {
       settings.hooks = hooks;
       put(settingsPath, JSON.stringify(settings, null, 2) + "\n");
     }
-    if (JSON.stringify({ files: owned, hooks: ownedHooks }) !== JSON.stringify({ files, hooks: hooksNow })) {
-      put(manifestPath, JSON.stringify({ files, hooks: hooksNow }, null, 2) + "\n");
+    const record = { files, hooks: hooksNow, ...(created && fs.existsSync(settingsPath) ? { settings_created: true } : {}) };
+    if (JSON.stringify({ files: owned, hooks: ownedHooks, ...(settingsCreated ? { settings_created: true } : {}) }) !== JSON.stringify(record)) {
+      put(manifestPath, JSON.stringify(record, null, 2) + "\n");
     }
     fs.rmSync(kitPath, { force: true });
+    if (fs.readdirSync(path.dirname(kitPath)).length === 0) fs.rmdirSync(path.dirname(kitPath)); // the saved kit's emptied folder
   }
 
   console.log(changes.length

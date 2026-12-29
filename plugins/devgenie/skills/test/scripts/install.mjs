@@ -18,8 +18,8 @@ function recordHistory(library, project, kind, practice) {
   }
 }
 
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -29,6 +29,7 @@ const dg = join(project, ".devgenie");
 const settingsPath = join(project, ".claude", "settings.json");
 const RECORD = join(dg, "test-gate.install.json");
 const CONFIG = join(dg, "test-gate.json");
+let SCRATCH = null; // the one staging file, under a random name the record holds (loadRecord): a run stopped halfway through a write leaves it, never a half-written file
 const libraryPath = join(here, "../../../scripts/local-records.mjs"); // the same layout in the repository and in the plugin
 const HANDLER = { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/test-gate-hook.mjs"], timeout: 600 };
 const USAGE = 'usage: node install.mjs [--command "<test command>"] [--no-hook] [--kit <staged folder>] [--without-ownership-record] | --undo | --check-paths <path>...';
@@ -71,20 +72,33 @@ function walk(dir, base = dir, checked = false) {
   return out.sort();
 }
 
-function writeAtomic(path, text) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, text, { flag: "wx" });
-  renameSync(tmp, path);
+/** Writes a file whole or not at all, and keeps the permissions it had. */
+function put(abs, text) {
+  mkdirSync(dirname(abs), { recursive: true });
+  const mode = existsSync(abs) ? lstatSync(abs).mode & 0o777 : null;
+  writeFileSync(SCRATCH, text, { flag: "wx", mode: mode ?? 0o666 });
+  if (mode !== null) chmodSync(SCRATCH, mode); // the umask may have narrowed it
+  renameSync(SCRATCH, abs);
 }
 
+// `replaced` holds the fingerprint each updated file had before the update. The record is saved before the files are written, so a
+// run stopped in between leaves our older text beside a record of the new one: that text is still ours, not the developer's edit.
+// `staging` is the random part of the staging file's name. A record of an older version has none, so it is derived from that record:
+// every run that starts from the same record looks for the same left-over file.
 function loadRecord() {
-  const base = { config_created: false, config_sha: null, settings_created: false, hook_added: false, files: {} };
+  const { staging, ...r } = readRecord();
+  r.staging = /^[0-9a-f]{16}$/.test(staging) ? staging : r.exists ? sha(JSON.stringify(r.entry)).slice(0, 16) : randomBytes(8).toString("hex");
+  SCRATCH = join(dg, `test-gate.install.${r.staging}.tmp`);
+  return r;
+}
+
+function readRecord() {
+  const base = { config_created: false, config_sha: null, settings_created: false, hook_added: false, files: {}, replaced: {} };
   const entry = found.ok ? found.practices.test : undefined; // rule: ownership-first
-  if (entry !== undefined) return { ...base, ...entry, exists: true };
+  if (entry !== undefined) return { ...base, ...entry, entry, exists: true };
   checkRead(RECORD);
   if (!existsSync(RECORD)) return { ...base, exists: false };
-  try { return { ...base, ...JSON.parse(readFileSync(RECORD, "utf8")), exists: true }; } catch { return die(`${rel(RECORD)} is not valid JSON; repair or delete it, then run this again.`); }
+  try { const legacy = JSON.parse(readFileSync(RECORD, "utf8")); return { ...base, ...legacy, entry: legacy, exists: true }; } catch { return die(`${rel(RECORD)} is not valid JSON; repair or delete it, then run this again.`); }
 }
 
 /** The settings file as { obj, exists }, refusing (exit 2, nothing written) anything whose shape we cannot edit safely. */
@@ -108,13 +122,14 @@ function loadSettings() {
 const wholeHandler = (h) => plain(h) && Object.keys(h).length === Object.keys(HANDLER).length && Object.entries(HANDLER).every(([k, v]) => JSON.stringify(h[k]) === JSON.stringify(v));
 const hasHandler = (obj) => (obj.hooks?.PreToolUse ?? []).some((g) => g.matcher === "Bash" && g.hooks.some(wholeHandler));
 
-/** Removes our handler everywhere, pruning only what that empties. */
+/** Removes our handler everywhere, pruning only what that empties. False when it was not there: that settings file is not ours to change. */
 function dropHandler(obj) {
   const pre = obj.hooks?.PreToolUse;
-  if (!pre) return;
+  if (!pre?.some((g) => g.hooks.some(isHandler))) return false;
   obj.hooks.PreToolUse = pre.map((g) => ({ ...g, hooks: g.hooks.filter((h) => !isHandler(h)) })).filter((g, i) => g.hooks.length > 0 || pre[i].hooks.length === 0);
   if (obj.hooks.PreToolUse.length === 0) delete obj.hooks.PreToolUse;
   if (Object.keys(obj.hooks).length === 0) delete obj.hooks;
+  return true;
 }
 
 function fromPackageJson() {
@@ -131,9 +146,12 @@ function pruneEmpty(dir, stopAt) {
   while (d.startsWith(stopAt) && d !== stopAt && existsSync(d) && readdirSync(d).length === 0) { rmdirSync(d); d = dirname(d); }
 }
 
+/** True when the bytes at a path are what we recorded there, or what an update that was stopped had still to replace. */
+const ours = (record, r, b) => owns(r === rel(CONFIG) ? record.config_sha : record.files[r], b) || owns(record.replaced[r], b);
+
 function removeOwned(record, relPath, abs) {
   if (!existsSync(abs)) { say(`absent ${relPath}`); return; }
-  if (owns(record.files[relPath], readFileSync(abs))) { rmSync(abs); say(`removed ${relPath}`); } else say(`kept (changed since install) ${relPath}`);
+  if (ours(record, relPath, readFileSync(abs))) { rmSync(abs); say(`removed ${relPath}`); } else say(`kept (changed since install) ${relPath}`);
 }
 
 function checkInside(r, directory = false, absent = false) {
@@ -199,10 +217,10 @@ function preflightUndo(record) {
   for (const r of Object.keys(record.files)) guard(r);
   if (record.hook_added) {
     guard(relative(project, settingsPath).split(sep).join("/"));
-    guard(`${relative(project, settingsPath).split(sep).join("/")}.tmp-${process.pid}`, false, true);
   }
   if (record.config_created) guard(relative(project, CONFIG).split(sep).join("/"));
   guard(relative(project, RECORD).split(sep).join("/"));
+  guard(rel(SCRATCH));
   guard(".devgenie/ownership.json");
   if (Object.keys(found.practices).some((p) => p !== "test")) {
     guard(`.devgenie/ownership.json.tmp-${process.pid}`, false, true);
@@ -231,14 +249,14 @@ if (opts.undo) {
   const kitParents = [...parents].sort((a, b) => b.split(sep).length - a.split(sep).length);
   for (const dir of kitParents) checkInside(rel(dir), true);
   const settings = record.hook_added ? loadSettings() : null; // validated before anything is changed
-  if (record.hook_added && settings.exists) {
-    dropHandler(settings.obj);
-    if (record.settings_created && Object.keys(settings.obj).length === 0) { rmSync(settingsPath); say(`removed ${rel(settingsPath)}`); pruneEmpty(dirname(settingsPath), project); } else { const tmp = `${settingsPath}.tmp-${process.pid}`; writeFileSync(tmp, `${JSON.stringify(settings.obj, null, 2)}\n`, { flag: "wx" }); renameSync(tmp, settingsPath); say(`updated ${rel(settingsPath)} (our hook entry removed)`); }
+  rmSync(SCRATCH, { force: true });
+  if (record.hook_added && settings.exists && dropHandler(settings.obj)) {
+    if (record.settings_created && Object.keys(settings.obj).length === 0) { rmSync(settingsPath); say(`removed ${rel(settingsPath)}`); pruneEmpty(dirname(settingsPath), project); } else { put(settingsPath, `${JSON.stringify(settings.obj, null, 2)}\n`); say(`updated ${rel(settingsPath)} (our hook entry removed)`); }
   }
   for (const r of Object.keys(record.files)) removeOwned(record, r, join(project, r));
   if (record.config_created) {
     if (!existsSync(CONFIG)) say(`absent ${rel(CONFIG)}`);
-    else if (owns(record.config_sha, readFileSync(CONFIG))) { rmSync(CONFIG); say(`removed ${rel(CONFIG)}`); } else say(`kept (changed since install) ${rel(CONFIG)}`);
+    else if (ours(record, rel(CONFIG), readFileSync(CONFIG))) { rmSync(CONFIG); say(`removed ${rel(CONFIG)}`); } else say(`kept (changed since install) ${rel(CONFIG)}`);
   }
   const dropped = library.removeOwnership(project, "test");
   if (!dropped.ok) die(dropped.message);
@@ -258,7 +276,8 @@ let cfg = null;
 let cfgText = null;
 checkRead(CONFIG);
 if (existsSync(CONFIG)) { cfgText = readFileSync(CONFIG, "utf8"); try { cfg = JSON.parse(cfgText); } catch { cfg = null; } }
-const existingCmd = plain(cfg) && typeof cfg.command === "string" && cfg.command.trim() !== "" ? cfg.command : null;
+if (cfgText !== null && !plain(cfg)) die(`${rel(CONFIG)} is not a valid JSON object, so nothing was changed. Fix it or delete it, then run this again.`);
+const existingCmd = typeof cfg?.command === "string" && cfg.command.trim() !== "" ? cfg.command : null;
 const command = opts.command ?? existingCmd ?? fromPackageJson();
 if (command === null) die('I could not find your test command. Run this again with --command "<the command that runs your tests>", for example --command "npm test".');
 
@@ -288,7 +307,7 @@ function decide(abs, bytes, kind) {
   if (!existsSync(abs)) { decisions.push({ abs, r, bytes, action: "created" }); return; }
   const cur = readFileSync(abs);
   if (sameText(cur, bytes)) { decisions.push({ abs, r, bytes, action: "unchanged" }); return; }
-  if (owns(record.files[r], cur)) { decisions.push({ abs, r, bytes, action: "updated" }); return; }
+  if (ours(record, r, cur)) { decisions.push({ abs, r, bytes, action: "updated", was: sha(cur) }); return; }
   const why = record.files[r] ? "changed since install" : "not installed by DevGenie";
   if (kind !== "kit") die(`A different file is in the way at ${r} (${why}), so nothing was changed. Move it aside or run --undo, then run this again.`);
   decisions.push({ abs, r, bytes, action: `kept (${why})` });
@@ -305,19 +324,22 @@ if (probe) {
   if (!carryOn) process.exit(3); // rule: write-failure-loud
 }
 
+const hookScript = join(dg, "test-gate-hook.mjs");
+const removeHookFile = !wantHook && record.hook_added && existsSync(hookScript) && ours(record, rel(hookScript), readFileSync(hookScript));
+
 function preflightInstall() {
   for (const d of decisions) {
     if (d.action === "created" || d.action === "updated") checkInside(d.r);
   }
   if (cfgText === null || command !== existingCmd) checkInside(relative(project, CONFIG).split(sep).join("/"));
+  checkInside(rel(SCRATCH));
   const removingHook = !wantHook && record.hook_added && settings?.exists;
   const changingSettings = wantHook ? !hasHandler(settings.obj) : removingHook;
   if (changingSettings) {
     checkInside(relative(project, settingsPath).split(sep).join("/"));
-    checkInside(`${relative(project, settingsPath).split(sep).join("/")}.tmp-${process.pid}`, false, true);
     checkInside(relative(project, dirname(settingsPath)).split(sep).join("/"), true);
   }
-  if (removingHook) checkInside(".devgenie/test-gate-hook.mjs");
+  if (removingHook || removeHookFile) checkInside(".devgenie/test-gate-hook.mjs");
   if (opts.kit !== null) {
     const dir = resolve(project, opts.kit);
     const incoming = join(dg, "kit-incoming");
@@ -331,42 +353,62 @@ preflightInstall(); // rule: install-containment
 
 // Compute durable intent before applying any resource changes.
 const files = { ...record.files };
+const replaced = { ...record.replaced };
 for (const d of decisions) {
-  if (d.action === "created" || d.action === "updated") files[d.r] = sha(d.bytes);
+  if (d.action === "created" || d.action === "updated" || (d.action === "unchanged" && owns(replaced[d.r], d.bytes))) files[d.r] = sha(d.bytes);
+  if (d.was) replaced[d.r] = d.was; else delete replaced[d.r];
 }
 let configCreated = record.config_created;
 let configSha = record.config_sha;
 let configText = null;
+const configOurs = cfgText !== null && record.config_created && ours(record, rel(CONFIG), cfgText);
+delete replaced[rel(CONFIG)];
 if (cfgText === null || command !== existingCmd) {
-  configText = `${JSON.stringify({ ...(plain(cfg) ? cfg : {}), command }, null, 2)}\n`;
-  configCreated = cfgText === null || (record.config_created && owns(record.config_sha, cfgText));
+  configText = `${JSON.stringify({ ...cfg, command }, null, 2)}\n`;
+  configCreated = cfgText === null || configOurs;
   configSha = configCreated ? sha(configText) : null;
-}
+  if (configOurs) replaced[rel(CONFIG)] = sha(cfgText);
+} else if (configOurs) configSha = sha(cfgText);
 let hookAdded = record.hook_added;
 let settingsCreated = record.settings_created;
+let hooksCreated = record.hooks_created === true; // a hooks object made here is recorded, so the sessions install knows it
 let settingsText;
-let removeHookFile = false;
 if (wantHook) {
   const obj = settings.obj;
   if (hasHandler(obj)) say(`unchanged ${rel(settingsPath)} (the hook entry is already there)`);
   else {
+    hooksCreated = !("hooks" in obj);
     obj.hooks = obj.hooks ?? {};
     obj.hooks.PreToolUse = obj.hooks.PreToolUse ?? [];
     obj.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ ...HANDLER }] });
     settingsText = `${JSON.stringify(obj, null, 2)}\n`;
     hookAdded = true;
-    if (!settings.exists) settingsCreated = true;
+    settingsCreated = !settings.exists;
   }
-} else if (!wantHook && record.hook_added && settings?.exists) {
-  dropHandler(settings.obj);
-  settingsText = settingsCreated && Object.keys(settings.obj).length === 0 ? null : `${JSON.stringify(settings.obj, null, 2)}\n`;
-  if (settingsText === null) settingsCreated = false;
-  const hs = join(dg, "test-gate-hook.mjs");
-  removeHookFile = existsSync(hs) && owns(files[rel(hs)], readFileSync(hs));
-  if (removeHookFile) delete files[rel(hs)];
+} else if (record.hook_added) {
+  if (settings.exists && dropHandler(settings.obj)) {
+    settingsText = settingsCreated && Object.keys(settings.obj).length === 0 ? null : `${JSON.stringify(settings.obj, null, 2)}\n`;
+  }
+  if (settingsText === undefined || settingsText === null) settingsCreated = false;
   hookAdded = false;
+  hooksCreated = false;
 }
-const next = { config_created: configCreated, config_sha: configSha, settings_created: settingsCreated, hook_added: hookAdded, files };
+if (removeHookFile) delete files[rel(hookScript)];
+const next = { config_created: configCreated, config_sha: configSha, settings_created: settingsCreated, hook_added: hookAdded, ...(hooksCreated ? { hooks_created: true } : {}), files, replaced, staging: record.staging };
+function applySettings() {
+  if (settingsText === undefined) return;
+  if (settingsText === null) { rmSync(settingsPath); pruneEmpty(dirname(settingsPath), project); }
+  else put(settingsPath, settingsText);
+  if (wantHook) {
+    written.push(`the hook entry in ${rel(settingsPath)}`);
+    say(`${settings.exists ? "updated" : "created"} ${rel(settingsPath)}`);
+  } else say(`removed the hook entry from ${rel(settingsPath)}`);
+}
+// A hook removal comes before the save: a run stopped here still has the record that says the hook is ours, so the next run finishes.
+// The probe above has already shown that the record can be saved.
+rmSync(SCRATCH, { force: true });
+if (!wantHook) applySettings();
+if (removeHookFile) { rmSync(hookScript); say(`removed ${rel(hookScript)}`); }
 if (!probe) {
   const saved = library.writeOwnership(project, "test", next);
   if (!saved.ok) {
@@ -382,24 +424,15 @@ try {
 } catch {}
 const written = [];
 for (const d of decisions) {
-  if (d.action === "created" || d.action === "updated") { mkdirSync(dirname(d.abs), { recursive: true }); writeFileSync(d.abs, eol(d.bytes, "\n")); written.push(d.r); }
+  if (d.action === "created" || d.action === "updated") { put(d.abs, eol(d.bytes, "\n")); written.push(d.r); }
   say(`${d.action} ${d.r}`);
 }
 if (configText !== null) {
-  mkdirSync(dg, { recursive: true });
-  writeFileSync(CONFIG, configText);
+  put(CONFIG, configText);
   written.push(rel(CONFIG));
   say(`${cfgText === null ? "created" : "updated"} ${rel(CONFIG)}`);
 } else say(`unchanged ${rel(CONFIG)}`);
-if (settingsText !== undefined) {
-  if (settingsText === null) { rmSync(settingsPath); pruneEmpty(dirname(settingsPath), project); }
-  else writeAtomic(settingsPath, settingsText);
-  if (removeHookFile) { const hs = join(dg, "test-gate-hook.mjs"); rmSync(hs); say(`removed ${rel(hs)}`); }
-  if (wantHook) {
-    written.push(`the hook entry in ${rel(settingsPath)}`);
-    say(`${settings.exists ? "updated" : "created"} ${rel(settingsPath)}`);
-  } else say(`removed the hook entry from ${rel(settingsPath)}`);
-}
+if (wantHook) applySettings();
 if (probe) { // carried on without fixing: no record anywhere, and the developer is told what uninstall will leave
   say("Installed without an ownership record. /devgenie:uninstall will not remove these:");
   for (const item of written) say(`  ${item}`);

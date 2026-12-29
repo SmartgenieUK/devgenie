@@ -7,6 +7,11 @@ import { fileURLToPath } from "node:url";
 
 const installed = (path) => fileURLToPath(new URL("../" + path, import.meta.url));
 const incoming = ".devgenie/kit-incoming";
+// Where each skill's installer reads its kit: the whole download as one file, or one file per kit file in a folder.
+const whole = { raise: ".devgenie/kit-raise.json", evidence: ".devgenie/kit/evidence.json", coarch: ".devgenie/kit/coarch.json" };
+const folders = { cac: incoming + "/cac", test: incoming + "/test", task: ".devgenie/kit/task" };
+// An earlier run can leave a copy at these three paths. It is DevGenie's own download, so a fresh one replaces it.
+const replaced = ["coarch", "test", "task"];
 const here = process.cwd();
 const info = (path) => lstatSync(path, { throwIfNoEntry: false });
 const refuse = () => { throw new Error("Kit refused"); };
@@ -69,15 +74,18 @@ function targets(mode, practice, bytes) {
     }
     return outputs;
   }
-  if (practice === "raise") return new Map([[".devgenie/kit-raise.json", bytes]]);
-  const checker = installed("skills/cac/scripts/install.mjs");
-  const check = spawnSync(process.execPath, [checker, "--check-paths", ...files.map((f) => f.path)], { stdio: "ignore" });
-  if (check.status !== 0) refuse();
-  return new Map(files.map((f) => [incoming + "/cac/" + f.path, Buffer.from(f.body)]));
+  if (whole[practice]) return new Map([[whole[practice], bytes]]);
+  if (practice !== "task") { // the task installer reads one fixed file and has no path check of its own
+    const checker = installed("skills/" + practice + "/scripts/install.mjs");
+    const check = spawnSync(process.execPath, [checker, "--check-paths", ...files.map((f) => f.path)], { stdio: "ignore" });
+    if (check.status !== 0) refuse();
+  }
+  return new Map(files.map((f) => [folders[practice] + "/" + f.path, Buffer.from(f.body)]));
 }
 
-// Validate the entire output set before creating even its first directory. Only reuse identical files.
-function stage(outputs, cac) {
+// Validate the entire output set before creating even its first directory. Reuse identical files; replace a different one
+// only when told to. `only` is a folder whose installer takes everything in it, so it may hold nothing else.
+function stage(outputs, only, replace) {
   if (realpathSync(here) !== here || lstatSync(here).isSymbolicLink()) refuse();
   const dirs = new Set();
   for (const path of outputs.keys()) {
@@ -91,11 +99,14 @@ function stage(outputs, cac) {
   };
   const existing = (path, bytes) => {
     const st = info(path);
-    if (st && (!st.isFile() || st.nlink !== 1 || st.size !== bytes.length || !readFileSync(path).equals(bytes))) refuse();
-    return st;
+    if (!st) return false;
+    if (!st.isFile() || st.nlink !== 1) refuse();
+    const same = st.size === bytes.length && readFileSync(path).equals(bytes);
+    if (!same && !replace) refuse();
+    return same;
   };
   for (const dir of dirs) {
-    if (directory(dir) && cac && (dir === incoming + "/cac" || dir.startsWith(incoming + "/cac/"))) {
+    if (directory(dir) && only && (dir === only || dir.startsWith(only + "/"))) {
       for (const entry of readdirSync(dir)) {
         const path = dir + "/" + entry;
         if (!dirs.has(path) && !outputs.has(path)) refuse();
@@ -105,7 +116,7 @@ function stage(outputs, cac) {
   for (const [path, bytes] of outputs) existing(path, bytes);
   for (const dir of dirs) if (!directory(dir)) mkdirSync(dir);
   for (const [path, bytes] of outputs) {
-    if (!existing(path, bytes)) writeFileSync(path, bytes, { flag: "wx" });
+    if (!existing(path, bytes)) writeFileSync(path, bytes, { flag: replace ? "w" : "wx" });
     if (!existing(path, bytes)) refuse();
   }
 }
@@ -113,11 +124,12 @@ function stage(outputs, cac) {
 const [mode, practice, link] = process.argv.slice(2);
 let failure = "Kit download failed or did not verify. Fetch a fresh kit link and retry.";
 try {
-  if (process.argv.length !== 5 || !["new", "standalone"].includes(mode) ||
-      !["raise", "cac", "hitl"].includes(practice) || (mode === "standalone" && practice === "hitl")) refuse();
+  const known = { new: ["raise", "cac", "hitl"], standalone: [...Object.keys(whole), ...Object.keys(folders)] };
+  if (process.argv.length !== 5 || !Object.hasOwn(known, mode) || !known[mode].includes(practice)) refuse();
   const bytes = await download(practice, link);
   failure = "Kit staging refused. Check the kit, plugin and existing staging paths before retrying.";
-  stage(targets(mode, practice, bytes), mode === "standalone" && practice === "cac");
+  const alone = mode === "standalone";
+  stage(targets(mode, practice, bytes), alone && practice !== "task" && folders[practice], alone && replaced.includes(practice));
 } catch {
   // Network errors can include the bearer URL. Keep diagnostics independent of the response.
   console.error(failure);

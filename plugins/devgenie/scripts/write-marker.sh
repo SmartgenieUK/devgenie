@@ -26,7 +26,7 @@ refuse() {
   exit 1
 }
 
-command -v jq >/dev/null 2>&1 || refuse "jq is not installed"
+command -v jq >/dev/null 2>&1 || refuse "jq is required but was not found. Install it (macOS: brew install jq · Windows: winget install jqlang.jq · Linux: apt-get install jq), or, if you have just installed it, restart Claude Code"
 [ -f "$resp" ] || refuse "there is no saved response at $resp"
 jq -e 'type == "object"' "$resp" >/dev/null 2>&1 || refuse "$resp is not a JSON object (save the tool's response exactly as returned)"
 
@@ -49,6 +49,10 @@ else
   jq -e '.marker | type == "object" and (.verdict | IN("PASS", "CONDITIONAL", "FAIL")) and (.grade | type == "string")
     and (.independent | type == "boolean") and (.date | type == "string")' "$resp" >/dev/null 2>&1 ||
     refuse "the response carries no agent gate marker (an error, or fields missing)"
+  # BUG-77: an unsigned result can never unlock the agent scaffold, so it is never saved.
+  jq -e '.marker | all(.receipt_id, .eval_spec_sha256, .agent_spec_sha256, .signature; type == "string" and length > 0)' \
+    "$resp" >/dev/null 2>&1 ||
+    refuse "the server's answer is not signed; wait an hour and run /devgenie:agent-gate again, and if it happens twice email support@smartgenie.co.uk"
   jq '.marker' "$resp" >"$raw" || refuse "the marker could not be built"
 fi
 tr -d '\r' <"$raw" >"$tmp" || refuse "the marker could not be built"

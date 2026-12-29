@@ -25,9 +25,19 @@ Key rules:
 
    If it exits with an error, show the message and stop: it says what to fix, and nothing was changed.
 2. Call the `get_kit_files` tool of the bundled DevGenie server with `{ "practice": "evidence" }`. If it returns
-   an error, show its message as written and stop.
-3. Save the result exactly as returned, as one JSON object `{ "instructions": ..., "files": [...] }`, to
-   `.devgenie/kit/evidence.json` with the Write tool. That path only: the check in step 1 covered it.
+   an error, show its message as written and stop. Otherwise take `download_url`, `sha256` and `byte_count` from the
+   start of the answer. Substitute only the complete HTTPS link inside the quotes (letters, digits and `.:/-_?=`
+   only). If missing or malformed, stop and report a sign-in or server configuration problem. Never copy bodies or
+   report the link.
+3. Run:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/kit-fetch.mjs" standalone evidence '<download_url>'
+   ```
+
+   The script verifies the download before saving `.devgenie/kit/evidence.json`, the path step 1 checked. On refusal,
+   declined permission or failure, stop. For a failed download fetch a fresh link. If the script or plugin path is
+   missing, advise updating the plugin.
 4. Run:
 
    ```
