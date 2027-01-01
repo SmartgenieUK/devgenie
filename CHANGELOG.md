@@ -2,8 +2,6 @@
 
 ## 0.3.33
 
-Release date: not set.
-
 - **Changed: sign in once more after this update.** DevGenie now has its own sign-in page, at `account.smartgenie.co.uk`. After you update, type `/reload-plugins`, run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate** (Reconnect is not enough). Then run `/devgenie:account` to check your account and plan.
 - **Changed: the sign-in page asks for your email address.** A Gmail address goes on to Google; for any other address we email you a 6-digit code. If you already have a DevGenie account, use the same email address and you keep your account and plan. `/devgenie:setup`, `/devgenie:account` and `/devgenie:update` now describe this page.
 - **Fixed: a plugin update no longer signs you out.** The plugin's version number was part of its connection settings, and Claude Code asks for a new sign-in whenever those settings change. A small script now sends the version each time the plugin connects, so the settings stay the same from one release to the next. This update still asks you to sign in once, because the sign-in page changes (see above); later updates keep your login (BUG-103).
