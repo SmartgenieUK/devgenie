@@ -21,7 +21,7 @@ const PLUGIN = join(REPO, "plugins", "devgenie");
 const GUARD = join(PLUGIN, "scripts", "guard.sh");
 const WRITER = join(PLUGIN, "scripts", "write-marker.sh");
 const read = (p) => readFileSync(p, "utf8").split("\r").join("");
-const VERSION = "0.3.32";
+const VERSION = "0.3.33";
 
 const missing = ["jq", "openssl", "base64"].filter((t) => spawnSync("sh", ["-c", `command -v ${t}`]).status !== 0);
 if (missing.length) {
@@ -162,8 +162,16 @@ check("an unknown subcommand is a usage error: exit 2", w.code === 2, w.out);
 
 // [4] The agent-gate writer, end to end.
 console.log("\n[4] agent-gate: the written marker passes the unchanged guard");
-const agentMarker = { verdict: "PASS", grade: "A", date: "2026-10-24", independent: true };
-const agentResponse = { verdict: "PASS", tier: "agent", grade: "A", elements: [], marker: agentMarker, audit: { receipt_id: "rcpt_x" }, metering: null };
+// BUG-77 (0.3.33): the server signs the agent gate result (canonicalAgentGate) for the sha256 of each spec as `jq -cjS` prints it,
+// and the guard checks both; the specs are made-up and minimal.
+const SPECS = { "sample.eval-spec.json": '{"items": [1]}', "sample.agent-spec.json": '{"name": "sample"}' };
+const specSha = (t) => createHash("sha256").update(JSON.stringify(JSON.parse(t))).digest("hex"); // one key each: already sorted
+const agentFields = { verdict: "PASS", grade: "g1", date: "2026-10-24", independent: true, receipt_id: "rcpt_x",
+  eval_spec_sha256: specSha(SPECS["sample.eval-spec.json"]), agent_spec_sha256: specSha(SPECS["sample.agent-spec.json"]) };
+const agentMarker = { ...agentFields, signature: sign("sha256", Buffer.from(JSON.stringify(["devgenie-agent-gate", 1, agentFields.verdict,
+  agentFields.grade, agentFields.independent, agentFields.date, agentFields.receipt_id, agentFields.eval_spec_sha256,
+  agentFields.agent_spec_sha256])), key.privateKey).toString("base64") };
+const agentResponse = { verdict: "PASS", tier: "agent", grade: "g1", elements: [], marker: agentMarker, audit: { receipt_id: "rcpt_x" }, metering: null };
 w = runWriter(["agent-gate", ".devgenie/agent-gate-response.json"], "agent-gate-response.json", agentResponse);
 check("write-marker.sh agent-gate exits 0", w.code === 0, w.out);
 const aw = markerAt(w.proj, "agent-gate.json");
@@ -171,8 +179,15 @@ check("the agent-gate marker equals the response's marker", aw !== null && JSON.
 // CR-223 (0.3.8, HITL-022): agent-scaffold verifies the intake receipt before the agent gate, so the project holds
 // the served writer's PASS marker (its key is k1.pem in this plugin root), as [3] does for scaffold.
 copyFileSync(join(INTAKE_FIX, "writer-pass.marker.json"), join(w.proj, ".devgenie", "intake.json"));
+for (const [name, text] of Object.entries(SPECS)) writeFileSync(join(w.proj, name), text);
 g = guardIn(w.proj, "agent-scaffold", root);
 check("the unchanged guard passes the written agent-gate marker", g.code === 0, g.out);
+// An agent gate result recorded before DevGenie signed it (plugin 0.3.32 and earlier) is refused, naming the one new rating.
+const { signature: _s, receipt_id: _r, eval_spec_sha256: _e, agent_spec_sha256: _a, ...oldMarker } = agentMarker;
+writeFileSync(join(w.proj, ".devgenie", "agent-gate.json"), JSON.stringify(oldMarker, null, 2));
+g = guardIn(w.proj, "agent-scaffold", root);
+check("the guard refuses an older unsigned agent-gate marker and names the new rating",
+  g.code === 1 && /the agent gate result is not signed/.test(g.out) && /\/devgenie:agent-gate once in a fresh session/.test(g.out), g.out);
 w = runWriter(["agent-gate", ".devgenie/agent-gate-response.json"], "agent-gate-response.json", { verdict: "PASS", tier: "agent" });
 check("agent-gate writer refuses a response without a marker: exit 1, no marker",
   w.code === 1 && markerAt(w.proj, "agent-gate.json") === null && /agent-gate\.json was not written\./.test(w.out), w.out);

@@ -1,7 +1,7 @@
 {
   "name": "devgenie",
   "displayName": "DevGenie",
-  "version": "0.3.32",
+  "version": "0.3.33",
   "description": "DevGenie - Governed, spec-first AI software delivery for Claude Code: a gate that checks your architecture against a fixed rule on DevGenie's server, per-task token metering on your machine, premium templates and a signed record of gate decisions. AgentDev adds the same for building your own agents and prompts. Sign in with your SmartGenie account in the browser; plans at https://devgenie.smartgenie.co.uk/portal. Requires Claude Code v2.1.154 or later and network access.",
   "author": {
     "name": "SmartGenie Ltd",

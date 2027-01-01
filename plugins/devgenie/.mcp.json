@@ -4,13 +4,14 @@
       "type": "http",
       "url": "https://devgenie.smartgenie.co.uk/mcp",
       "headers": {
-        "X-DevGenie-Plugin-Version": "0.3.32"
+        "X-DevGenie-Plugin-Version": "not-sent"
       },
+      "headersHelper": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/version-header.sh\"",
       "oauth": {
-        "clientId": "267d7aab-6fcc-437c-9632-e24c055f713f",
+        "clientId": "devgenie-claude-code",
         "callbackPort": 33418,
-        "authServerMetadataUrl": "https://devgeniecustomers.ciamlogin.com/2df6b9a3-243d-43ba-8a63-16e92f909056/v2.0/.well-known/openid-configuration",
-        "scopes": "https://devgenie.smartgenie.co.uk/mcp/mcp.access offline_access"
+        "authServerMetadataUrl": "https://account.smartgenie.co.uk/.well-known/oauth-authorization-server",
+        "scopes": "mcp.access offline_access"
       }
     }
   }

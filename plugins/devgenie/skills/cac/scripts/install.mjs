@@ -393,6 +393,7 @@ async function main() {
     settings_created: record.settings_created, hook_added: record.hook_added,
     settings_original: record.settings_original, settings_sha: record.settings_sha,
     files: { ...record.files }, directories: [...record.directories],
+    ...(record.hooks_created === true ? { hooks_created: true } : {}), // a hooks object made here, so the sessions install knows it
   };
   const composedConfig = plain(composed[rel(CONFIG)]) && composed[rel(CONFIG)].state === "complete";
   if (!existsSync(CONFIG) && !record.config_created && composedConfig) die("The /devgenie:new setup installed " + rel(CONFIG) + " and it is now missing; run that setup again to restore it. Nothing was changed.");
@@ -408,6 +409,7 @@ async function main() {
       // Capture the current bytes only when adding an entry; a reinstall must not refresh a stale snapshot.
       next.settings_created = !settings.exists;
       next.settings_original = settings.exists ? settings.bytes.toString("base64") : null;
+      if ("hooks" in obj) delete next.hooks_created; else next.hooks_created = true;
       obj.hooks = obj.hooks ?? {};
       obj.hooks.PreToolUse = obj.hooks.PreToolUse ?? [];
       obj.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ ...HANDLER }] });
@@ -419,6 +421,7 @@ async function main() {
     settingsChange = unwire(record, settings);
     next.hook_added = false;
     next.settings_created = false;
+    delete next.hooks_created;
     next.settings_original = null;
     next.settings_sha = null;
   }
@@ -489,7 +492,10 @@ async function main() {
       return;
     }
   }
-  if (cleanIncoming) rmSync(INCOMING, { recursive: true });
+  if (cleanIncoming) {
+    rmSync(INCOMING, { recursive: true });
+    if (readdirSync(dirname(INCOMING)).length === 0) rmdirSync(dirname(INCOMING)); // its emptied parent, as the test install does
+  }
   if (probe) recordHistory(records, project, "install", OWNERSHIP_PRACTICE); // rule: cac-carry-on-history
 
   say('Run the check with: node .devgenie/cac-check.mjs --message "<text>"');

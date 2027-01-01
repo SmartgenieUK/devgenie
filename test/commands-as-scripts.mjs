@@ -18,7 +18,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = join(REPO, "plugins", "devgenie");
 const STEP = join(PLUGIN, "scripts", "step-ledger.sh").replace(/\\/g, "/");
 const read = (p) => readFileSync(p, "utf8").split("\r").join("");
-const VERSION = "0.3.32";
+const VERSION = "0.3.33";
 
 // The old prompt commands, verbatim (devgenie-core b92d9c31).
 const OLD_STEP_FOUNDATION = "mkdir -p .devgenie\ntask=\"$(grep -ioE 'ACTIVE TASK( POINTER)?:[[:space:]]*[^ ]+' CLAUDE.md 2>/dev/null | head -1 | sed -E 's/.*:[[:space:]]*//' || true)\"; task=\"${task:-unattributed}\"\nproj=\"$(basename \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\")\"\njq -nc --arg ts \"$(date -u +%FT%TZ)\" --arg project \"$proj\" --arg task \"$task\" \\\n  '{ts:$ts, step:\"foundation\", outcome:\"drafted\", project:$project, task:$task, tokens:null}' \\\n  >> .devgenie/step-ledger.jsonl\n";
@@ -181,6 +181,10 @@ check("templates/project-metrics/record-eval-run.sh exists",
   existsSync(join(PLUGIN, "templates", "project-metrics", "record-eval-run.sh")));
 check("skills/agent-scaffold names ${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh with agent-scaffold",
   skill("agent-scaffold").includes('sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" agent-scaffold') && !skill("agent-scaffold").includes('bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh"'));
+// BUG-77 (0.3.33): the guard checks the signed agent gate result against the named agent's two spec files, so the skill
+// gives it the agent's name; without one, a project with two agents is refused.
+check("skills/agent-scaffold gives the guard the agent's name",
+  skill("agent-scaffold").includes('sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" agent-scaffold <agent>`, where `<agent>` is'));
 check("skills/agent-slice names ${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh with agent-slice",
   skill("agent-slice").includes('sh "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" agent-slice') && !skill("agent-slice").includes('bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh"'));
 check("skills/agent-slice names ${CLAUDE_PLUGIN_ROOT}/templates/project-metrics/record-eval-run.sh with --result verdict.json",

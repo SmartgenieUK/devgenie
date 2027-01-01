@@ -137,7 +137,12 @@ async function install(kitPath, withoutOwnership) {
     // Native realpath follows links before "..", so a lexical match alone cannot consume another input.
     const real = (p) => { try { return realpathSync.native(p); } catch { return null; } };
     const staged = resolve(project, ".devgenie/kit/coarch.json"), own = real(dirname(staged));
-    try { if (own && real(dirname(kitPath)) === own) rmSync(staged); } catch (error) {
+    try {
+      if (own && real(dirname(kitPath)) === own) {
+        rmSync(staged);
+        if (readdirSync(dirname(staged)).length === 0) rmdirSync(dirname(staged)); // the download's emptied folder
+      }
+    } catch (error) {
       console.error(`briefs: cannot remove the fetched kit input ${kitPath}: ${error.message}`);
       writtenList(written);
       process.exit(1);
@@ -161,8 +166,8 @@ async function remove(kitPath) {
     if (!existsSync(to)) continue;
     if (lf(readFileSync(to, "utf8")) === lf(body)) { unlinkSync(to); console.log(`removed ${shown}`); }
     else console.log(`kept ${shown} (it has been edited)`);
-    const dir = dirname(to);
-    if (dir !== "." && existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+    // The folders the starter emptied, up to the project root, each only while empty.
+    for (let dir = dirname(to); resolve(dir) !== resolve(project) && dir !== "." && existsSync(dir) && readdirSync(dir).length === 0; dir = dirname(dir)) rmdirSync(dir);
   }
   const removed = library.removeOwnership(project, "coarch");
   if (!removed.ok) fail(`starter cleanup completed but cannot remove the ownership entry (${removed.message}); legacy input retained for retry`);
@@ -198,7 +203,9 @@ function ownStagePrefix(file, bytes, next, report, name, status) {
  *  made through `set` is lost. A lock left by a killed command is never taken over: the message says to remove it. */
 function lockBriefs() {
   const lock = join(".devgenie", "briefs.lock");
-  if (!insideProject(lock)) fail(`refused path outside the project: ${lock}`);
+  // Check the folder that holds the lock, not the lock, which another briefs command can release between two reads.
+  // Making the lock folder never writes through a link: an existing lock, or a link in its place, only makes mkdir wait.
+  if (!insideProject(dirname(lock))) fail(`refused path outside the project: ${lock}`);
   mkdirSync(dirname(lock), { recursive: true });
   const giveUp = Date.now() + 10000;
   for (;;) {

@@ -11,7 +11,7 @@ function recordHistory(library, project, kind, practice) {
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,6 +121,11 @@ function addHandler(settings) {
   settings.hooks.SessionEnd.push({ hooks: [HANDLER] });
 }
 
+// Whether a non-empty list of hook groups holds only entries that run DevGenie's own project scripts.
+const OURS = /CLAUDE_PROJECT_DIR\}?\/(?:\.devgenie\/|\.claude\/hooks\/(?:check-pointer\.mjs|record-tokens\.sh|evidence-gate\.mjs))/;
+const devgenieOnly = (groups) => Array.isArray(groups) && groups.length > 0
+  && groups.every((g) => plain(g) && Array.isArray(g.hooks) && g.hooks.length > 0 && g.hooks.every((h) => OURS.test(JSON.stringify(h))));
+
 function dropHandler(settings) {
   const groups = settings.hooks?.SessionEnd;
   if (!groups) return;
@@ -220,8 +225,21 @@ async function install(carryOn, useOurs = false) {
     } else say(`kept ${OLD_FILE} because it changed after install`);
   } else if (!existsSync(path(OLD_FILE))) delete record.files[OLD_FILE];
   if (!entries(settings).some(isHandler) && usable.has(FILES[1])) {
-    record.hooks_created ??= !("hooks" in settings);
-    record.end_created ??= !("SessionEnd" in (settings.hooks ?? {}));
+    // A container another DevGenie practice recorded making is treated as made here, and dropped once empty, only while that
+    // practice's own entry is still in it now and it holds only DevGenie's own entries; once the entry has gone, the container
+    // may be the developer's. Any other container is the developer's and stays. The sessions entry is missing here, so earlier
+    // flags are stale and every flag is decided afresh.
+    const others = found.ok ? found.practices : {};
+    const inEvent = (event, match) => Array.isArray(settings.hooks?.[event])
+      && settings.hooks[event].some((g) => plain(g) && Array.isArray(g.hooks) && g.hooks.some((h) => plain(h) && match(h)));
+    const taskRows = plain(others.task) && Array.isArray(others.task.settings) ? others.task.settings.filter((r) => plain(r) && typeof r.command === "string") : [];
+    const taskIn = (r) => inEvent(r.event, (h) => h.command === r.command);
+    const gateIn = (n, file) => plain(others[n]) && others[n].hook_added === true && others[n].hooks_created === true
+      && inEvent("PreToolUse", (h) => Array.isArray(h.args) && h.args.includes(`\${CLAUDE_PROJECT_DIR}/.devgenie/${file}`));
+    const madeHooks = (others.task?.hooks_created === true && taskRows.some(taskIn)) || gateIn("test", "test-gate-hook.mjs") || gateIn("cac", "cac-hook.mjs");
+    const madeEnd = others.task?.end_created === true && taskRows.some((r) => r.event === "SessionEnd" && taskIn(r));
+    record.hooks_created = !("hooks" in settings) || (madeHooks && devgenieOnly(Object.values(settings.hooks ?? {}).flat()));
+    record.end_created = !("SessionEnd" in (settings.hooks ?? {})) || (madeEnd && devgenieOnly(settings.hooks.SessionEnd));
     addHandler(settings);
     record.hook_added = true;
     record.settings = [{ event: "SessionEnd", handler: HANDLER }];
@@ -263,21 +281,23 @@ async function undo() {
   const record = readRecord(owned);
   const settings = readSettings();
   const local = record.statusline_local === true && existsSync(path(LOCAL)) ? readLocal() : null;
+  let settingsGone = false; // a settings file this install created was removed, so its emptied .claude folder goes too
   if (existsSync(path(SETTINGS)) && (record.hook_added || record.statusline_added)) {
     if (record.hook_added) {
+      const ours = entries(settings).some(isHandler); // a container goes only when this undo found its own entry in it
       dropHandler(settings);
-      if (record.end_created && settings.hooks?.SessionEnd?.length === 0) delete settings.hooks.SessionEnd;
-      if (record.hooks_created && settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
+      if (ours && record.end_created && settings.hooks?.SessionEnd?.length === 0) delete settings.hooks.SessionEnd;
+      if (ours && record.hooks_created && settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
     }
     if (record.statusline_added && (same(settings.statusLine, STATUS) || same(settings.statusLine, OLD_STATUS))) delete settings.statusLine;
-    if (record.settings_created && Object.keys(settings).length === 0) unlinkSync(path(SETTINGS));
+    if (record.settings_created && Object.keys(settings).length === 0) { unlinkSync(path(SETTINGS)); settingsGone = true; }
     else writeJson(SETTINGS, settings);
     say("removed the unchanged settings entries added by sessions");
   }
   if (local) {
     if (same(local.statusLine, STATUS)) {
       delete local.statusLine;
-      if (record.local_created && Object.keys(local).length === 0) unlinkSync(path(LOCAL));
+      if (record.local_created && Object.keys(local).length === 0) { unlinkSync(path(LOCAL)); settingsGone = true; }
       else writeJson(LOCAL, local);
       say(`removed the status line added by sessions from ${LOCAL}`);
     } else say(`kept the status line in ${LOCAL} because it changed after install`);
@@ -292,6 +312,7 @@ async function undo() {
   const dropped = library.removeOwnership(project, OWNERSHIP_PRACTICE);
   if (!dropped.ok) refuse(dropped.message);
   if (existsSync(path(RECORD))) unlinkSync(path(RECORD));
+  for (const dir of [".devgenie/sessions", ...(settingsGone ? [".claude"] : [])]) if (existsSync(path(dir)) && readdirSync(path(dir)).length === 0) rmdirSync(path(dir));
   if (legacyOnly) recordHistory(library, project, "remove", OWNERSHIP_PRACTICE); // rule: sessions-legacy-remove-history
   say("The local records are kept.");
 }

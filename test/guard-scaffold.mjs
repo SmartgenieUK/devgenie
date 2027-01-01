@@ -206,32 +206,125 @@ check("a good intake receipt, then a tampered gate, blocks on the gate", blocks(
 r = guard(null, { intake: fx("pass") });
 check("a good intake receipt and no gate result blocks on the gate", blocks(r, "no rating verdict"), show(r));
 
+// CR-276 (0.3.33): a version-4 intake result (intake-rule/4) is version 3's signed array plus each rating's reason at the
+// end. No fixture holds one: it is built here from only the fields the guard reads, with made-up words wherever the
+// guard does not check the word, and signed with the throwaway `main` key over the bytes the server signs
+// (canonicalIntakeReceipt), rebuilt below in JavaScript.
+const CARD_ORDER = ["solution_type", "industry_vertical", "users", "data_handled", "regulations", "existing_estate",
+  "preferences", "delivery_shape", "ai_use", "ui", "design_system", "accessibility"];
+const citeKey = (cs) => cs.map((c) => [c.file, c.line]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1]));
+function cardDigest(card) {
+  const norm = CARD_ORDER.map((k) => {
+    const a = card[k];
+    if (a.status !== "answered") return [k, a.status, []];
+    if (Array.isArray(a.choices)) return [k, a.status, a.choices.map((ch) => JSON.stringify([ch.force, ch.value, citeKey(ch.citations)])).sort()];
+    return [k, a.status, [a.values.slice().sort(), citeKey(a.citations)]];
+  });
+  return createHash("sha256").update(JSON.stringify(norm), "utf8").digest("hex");
+}
+function canonicalReceipt(d) {
+  const f = d.facts;
+  return JSON.stringify(["devgenie-intake-receipt", d.rule_version === "intake-rule/4" ? 4 : 3, d.rule_version, d.bank_version,
+    d.verdict, d.starting_type, d.depth, f.personal_data, f.regulated_data, f.governed_industry, f.volume_stated,
+    f.multi_customer, f.agent_track, d.receipt.ratings_sha256, d.receipt.card_sha256, cardDigest(d.card),
+    d.open_for_foundation, d.next_gap?.element ?? null, d.next_gap?.rating ?? null, d.receipt.receipt_id, d.receipt.decided_at,
+    d.triage === null ? null : d.triage.map((x) => [x.part, x.call, x.security_finding, citeKey(x.citations)]),
+    ...(d.rule_version === "intake-rule/4"
+      ? [d.reasons.map((x) => [x.element, x.settled_by, citeKey(x.citations), x.lowered && [x.lowered.from, citeKey(x.lowered.citations)]])]
+      : [])]);
+}
+const signReceipt = (d, key = main.privateKey) =>
+  ({ ...d, receipt: { ...d.receipt, signature: sign("sha256", Buffer.from(canonicalReceipt(d)), key).toString("base64") } });
+const c = (file, line) => ({ file, line });
+function v4(edit = (d) => d, key) {
+  // The card's twelve keys and "answered" are the guard's own; every other card entry is left unanswered.
+  const card = Object.fromEntries(CARD_ORDER.map((k) => [k, { status: "open" }]));
+  card[CARD_ORDER[0]] = { status: "answered", values: ["word_b", "word_a"], citations: [c("docs/inputs/b.md", 2), c("docs/inputs/x\ud83d\ude00.md", 1)] };
+  card[CARD_ORDER[6]] = { status: "answered", choices: [{ force: "f2", value: "v1", citations: [c("docs/inputs/b.md", 5)] },
+    { force: "f1", value: "v2", citations: [c("docs/inputs/x\ue000.md", 3), c("docs/inputs/a.md", 9)] }] };
+  const d = {
+    gate: "intake", verdict: "PASS", rule_version: "intake-rule/4", bank_version: "bank_x", starting_type: "start_x", depth: "depth_x",
+    facts: { personal_data: false, regulated_data: false, governed_industry: false, volume_stated: false, multi_customer: false, agent_track: false },
+    card, open_for_foundation: [], next_gap: null, triage: null,
+    receipt: { receipt_id: "rcpt_sample", decided_at: "2026-12-28T00:00:00.000Z", ratings_sha256: "sum_x", card_sha256: "sum_y" },
+    reasons: [
+      { element: "part_a", settled_by: null, citations: [c("docs/inputs/b.md", 12), c("docs/inputs/b.md", 2)], lowered: null },
+      { element: "part_b", settled_by: "sample.one", citations: [c("docs/inputs/x\ud83d\ude00.md", 2), c("docs/inputs/x\ue000.md", 3)], lowered: null },
+      { element: "part_c", settled_by: "sample.two", citations: [c("docs/inputs/b.md", 7)],
+        lowered: { from: "level_x", citations: [c("docs/inputs/c.md", 4), c("docs/inputs/b.md", 9)] } },
+    ],
+  };
+  return edit(signReceipt(d, key));
+}
+const V4_GOOD = v4();
+r = guard(GOOD_GATE, { intake: V4_GOOD });
+check("v4 signed intake PASS and a good gate unlock", unlocks(r, "mvp"), show(r));
+const badV4 = [
+  ["a v4 reason's element edited", (d) => { d.reasons[0].element = "part_b"; return d; }],
+  ["a v4 reason's settled_by edited", (d) => { d.reasons[1].settled_by = "sample.three"; return d; }],
+  ["a v4 reason's citation line edited", (d) => { d.reasons[1].citations[0].line = 3; return d; }],
+  ["a v4 reason's lowered removed", (d) => { d.reasons[2].lowered = null; return d; }],
+  ["a v4 reason removed", (d) => { d.reasons.pop(); return d; }],
+  ["the v4 reasons reordered", (d) => { d.reasons.reverse(); return d; }],
+  ["a v4 receipt relabelled intake-rule/3", (d) => { d.rule_version = "intake-rule/3"; return d; }],
+  ["a v4 receipt relabelled intake-rule/3 with its reasons removed", (d) => { d.rule_version = "intake-rule/3"; delete d.reasons; return d; }],
+  ["a v3 receipt relabelled intake-rule/4", () => ({ ...fx3("pass"), rule_version: "intake-rule/4", reasons: [] })],
+];
+for (const [label, edit] of badV4) {
+  r = guard(GOOD_GATE, { intake: edit(structuredClone(V4_GOOD)) });
+  check(`${label} blocks scaffold`, rerun(r, "receipt does not verify"), show(r));
+}
+r = guard(GOOD_GATE, { intake: v4(undefined, other.privateKey) });
+check("a v4 receipt signed by another key blocks scaffold", rerun(r, "receipt does not verify"), show(r));
+r = guard(GOOD_GATE, { intake: { ...v4(), rule_version: "intake-rule/5" } });
+check("an unknown rule version blocks scaffold and names the update", blocks(r, "rule version 'intake-rule/5'") && r.err.includes("update the plugin"), show(r));
+
 
 console.log("\n[CR-223] G: agent-scaffold checks the signed intake receipt first (HITL-022, plugin 0.3.8)\n");
+// BUG-77 (0.3.33): the agent gate result is signed (the server's canonicalAgentGate) and names the sha256 of each spec file as
+// `jq -cjS` prints it; the guard checks both. The specs here are made-up and minimal.
+const EVAL_SPEC = '{"name": "sample", "items": [1, 2.5, "x"]}\n';
+const AGENT_SPEC = '{"name": "sample", "steps": ["a", "b"], "on": true}\n';
+const sorted = (v) => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object"
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
+const specSha = (text) => createHash("sha256").update(JSON.stringify(sorted(JSON.parse(text))), "utf8").digest("hex");
+const canonicalAgentGate = (m) => JSON.stringify(["devgenie-agent-gate", 1, m.verdict, m.grade, m.independent, m.date,
+  m.receipt_id, m.eval_spec_sha256, m.agent_spec_sha256]);
+function agentMarker({ evalSpec = EVAL_SPEC, agentSpec = AGENT_SPEC, key = main.privateKey, ...over } = {}) {
+  const m = { verdict: "PASS", grade: "g1", date: "2026-11-01", independent: true, receipt_id: "rcpt_sample",
+    eval_spec_sha256: specSha(evalSpec), agent_spec_sha256: specSha(agentSpec), ...over };
+  return { ...m, signature: sign("sha256", Buffer.from(canonicalAgentGate(m)), key).toString("base64") };
+}
+const AGENT_PASS = agentMarker();
+const SPECS = { "sample.eval-spec.json": EVAL_SPEC, "sample.agent-spec.json": AGENT_SPEC };
+// agentGate: the .devgenie/agent-gate.json object or text, or null for none; intake as in guard(); files: the project's
+// files by name (the two sample specs unless given); args: after agent-scaffold.
+function agentGuard(agentGate, intake = GOOD_INTAKE, { files = SPECS, args = [], env } = {}) {
+  const proj = join(work, `proj${n++}`);
+  mkdirSync(join(proj, ".devgenie"), { recursive: true });
+  if (agentGate !== null) writeFileSync(join(proj, ".devgenie", "agent-gate.json"), typeof agentGate === "string" ? agentGate : JSON.stringify(agentGate, null, 2));
+  if (intake !== null) writeFileSync(join(proj, ".devgenie", "intake.json"), typeof intake === "string" ? intake : JSON.stringify(intake, null, 2));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(proj, name), text);
+  const res = spawnSync("bash", [join(root, "scripts", "guard.sh").replace(/\\/g, "/"), "agent-scaffold", ...args], { cwd: proj, encoding: "utf8", env });
+  return { code: res.status, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
+}
+const passes = (r) => r.code === 0 && r.out === "GATE OK: agent-scaffold";
 {
-  const AGENT_PASS = { verdict: "PASS", grade: "A", date: "2026-11-01", independent: true };
-  // agentGate: the .devgenie/agent-gate.json object, or null for none; intake as in guard().
-  function agentGuard(agentGate, intake = GOOD_INTAKE) {
-    const proj = join(work, `proj${n++}`);
-    mkdirSync(join(proj, ".devgenie"), { recursive: true });
-    if (agentGate !== null) writeFileSync(join(proj, ".devgenie", "agent-gate.json"), JSON.stringify(agentGate, null, 2));
-    if (intake !== null) writeFileSync(join(proj, ".devgenie", "intake.json"), typeof intake === "string" ? intake : JSON.stringify(intake, null, 2));
-    const res = spawnSync("bash", [join(root, "scripts", "guard.sh").replace(/\\/g, "/"), "agent-scaffold"], { cwd: proj, encoding: "utf8" });
-    return { code: res.status, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
-  }
-  const passes = (r) => r.code === 0 && r.out === "GATE OK: agent-scaffold";
   r = agentGuard(AGENT_PASS, writer("pass"));
   check("agent-scaffold: v2 served-writer PASS and a passed agent gate pass", passes(r), show(r));
   r = agentGuard(AGENT_PASS, writer3("pass"));
   check("agent-scaffold: v3 served-writer PASS and a passed agent gate pass", passes(r), show(r));
   r = agentGuard(AGENT_PASS, fx3("conditional"));
   check("agent-scaffold: v3 signed CONDITIONAL and a passed agent gate pass", passes(r), show(r));
+  r = agentGuard(AGENT_PASS, V4_GOOD);
+  check("agent-scaffold: v4 signed PASS and a passed agent gate pass", passes(r), show(r));
   const refused = [
     ["no intake result", null, "no intake result"],
     ["an old PASS with no receipt", { gate: "intake", verdict: "PASS" }, "has no signed receipt"],
     ["a v3 HOLD edited to PASS", { ...fx3("hold"), verdict: "PASS" }, "receipt does not verify"],
     ["a v3 signed HOLD", fx3("hold"), "intake verdict is 'HOLD'"],
     ["a v3 receipt signed by another key", fx3("pass-other-key"), "receipt does not verify"],
+    ["a v4 receipt with a reason edited", (() => { const d = structuredClone(V4_GOOD); d.reasons[0].settled_by = "sample.one"; return d; })(), "receipt does not verify"],
   ];
   for (const [label, intake, text] of refused) {
     r = agentGuard(AGENT_PASS, intake);
@@ -242,10 +335,83 @@ console.log("\n[CR-223] G: agent-scaffold checks the signed intake receipt first
     rerun(r, "no intake result") && !r.err.includes("Tier-2"), show(r));
   r = agentGuard(null);
   check("agent-scaffold: a good intake and no agent gate blocks on the agent gate", blocks(r, "no agent rating-gate result"), show(r));
-  r = agentGuard({ ...AGENT_PASS, verdict: "FAIL" });
+  r = agentGuard(agentMarker({ verdict: "FAIL" }));
   check("agent-scaffold: a good intake and a failed agent gate blocks", blocks(r, "agent gate verdict is 'FAIL'"), show(r));
-  r = agentGuard({ ...AGENT_PASS, independent: false });
+  r = agentGuard(agentMarker({ independent: false }));
   check("agent-scaffold: a good intake and a non-independent agent gate blocks", blocks(r, "not marked independent"), show(r));
+}
+
+console.log("\n[BUG-77] agent-scaffold unlocks only on a PASS DevGenie signed for the specs on disk\n");
+{
+  const again = "/devgenie:agent-gate";
+  const { signature: _s, ...handWritten } = AGENT_PASS;
+  r = agentGuard({ verdict: "PASS", grade: "g1", date: "2026-11-01", independent: true });
+  check("a hand-written PASS (the old marker, no signature) blocks", blocks(r, "the agent gate result is not signed") && r.err.includes(again), show(r));
+  r = agentGuard(handWritten);
+  check("a PASS with every field but the signature blocks", blocks(r, "the agent gate result is not signed"), show(r));
+  r = agentGuard({ ...AGENT_PASS, grade: "g2" });
+  check("a signed PASS with its grade edited blocks", blocks(r, "signature does not verify") && r.err.includes(again), show(r));
+  r = agentGuard({ ...agentMarker({ verdict: "FAIL" }), verdict: "PASS" });
+  check("a signed FAIL edited to PASS blocks", blocks(r, "signature does not verify"), show(r));
+  r = agentGuard({ ...AGENT_PASS, eval_spec_sha256: specSha('{"name": "other"}') });
+  check("a signed PASS with a spec hash swapped blocks", blocks(r, "signature does not verify"), show(r));
+  r = agentGuard(agentMarker({ key: other.privateKey }));
+  check("a PASS signed by another key blocks", blocks(r, "signature does not verify"), show(r));
+  r = agentGuard({ ...AGENT_PASS, signature: "!!!not-base64!!!" });
+  check("a malformed signature blocks", blocks(r, "signature does not verify"), show(r));
+  r = agentGuard("[1, 2]");
+  check("an agent gate result that is not one object blocks", blocks(r, "the agent gate result cannot be read"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: { ...SPECS, "sample.eval-spec.json": '{"name": "sample", "items": [1, 2.5, "y"]}\n' } });
+  check("an eval spec edited after the rating blocks", blocks(r, "sample.eval-spec.json is not the spec the agent gate rated"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: { ...SPECS, "sample.agent-spec.json": '{"name": "sample", "steps": ["b", "a"], "on": true}\n' } });
+  check("an agent spec edited after the rating blocks", blocks(r, "sample.agent-spec.json is not the spec the agent gate rated"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: { "sample.eval-spec.json": '{ "items" : [1, 2.50, "x"],\r\n "name":"sample" }', "sample.agent-spec.json": AGENT_SPEC } });
+  check("the same eval spec respaced, reordered and with CRLF still passes", passes(r), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: { "sample.agent-spec.json": AGENT_SPEC } });
+  check("the eval spec deleted blocks", blocks(r, "sample.eval-spec.json is missing or empty"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: { "sample.eval-spec.json": EVAL_SPEC } });
+  check("no agent spec blocks", blocks(r, "no <agent>.agent-spec.json"), show(r));
+
+  const two = { ...SPECS, "other.eval-spec.json": '{"name": "other"}', "other.agent-spec.json": '{"name": "other"}' };
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: two });
+  check("two agents and no name blocks and gives the command", blocks(r, "more than one agent") && r.err.includes("guard.sh agent-scaffold <agent>"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: two, args: ["sample"] });
+  check("two agents, the rated one named, passes", passes(r), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: two, args: ["other"] });
+  check("two agents, the other one named, blocks", blocks(r, "other.eval-spec.json is not the spec the agent gate rated"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { args: ["../sample"] });
+  check("an agent name with a folder blocks", blocks(r, "is not an agent name"), show(r));
+
+  // Each refusal of the spec's text, once. The check reads the raw text before any hash is compared.
+  const textCases = [
+    ["a NUL byte", '{"name": "sa\0mple"}', "holds a NUL byte"],
+    ["a word outside the quotes", '{"name": sample}', "is not JSON (something outside the quotes"],
+    ["a number with more than 17 digits", '{"id": 123456789012345678}', "has a number with more than 17 digits (123456789012345678)"],
+    ["a string jq cannot read", '{"name": "\\q"}', "is not JSON that jq can read"],
+    ["two JSON values", '{"name": "a"} {"name": "b"}', "holds no JSON value, or more than one"],
+    ["a U+FFFD character", '{"name": "a\ufffd"}', "holds a broken character (U+FFFD"],
+  ];
+  for (const [label, text, says] of textCases) {
+    r = agentGuard(AGENT_PASS, GOOD_INTAKE, { files: { ...SPECS, "sample.eval-spec.json": text } });
+    check(`an eval spec with ${label} blocks`, blocks(r, `sample.eval-spec.json ${says}`), show(r));
+  }
+
+  // The three refusals no spec text reaches: a tool that fails part way. A stub earlier on PATH fails only the one step
+  // and runs the real tool otherwise.
+  const real = (t) => spawnSync("bash", ["-c", `command -v ${t}`], { encoding: "utf8" }).stdout.trim();
+  function stubbed(name, script) {
+    const bin = join(work, `bin${n++}`);
+    mkdirSync(bin);
+    writeFileSync(join(bin, name), `#!/bin/sh\nREAL='${real(name)}'\n${script}\n`, { mode: 0o755 });
+    return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  }
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { env: stubbed("awk", 'case "$*" in *RS*) cat >/dev/null; exit 0 ;; esac\nexec "$REAL" "$@"') });
+  check("an eval spec whose text cannot be read blocks", blocks(r, "could not read sample.eval-spec.json."), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { env: stubbed("jq", '[ "$1" = -cjS ] && exit 5\nexec "$REAL" "$@"') });
+  check("an eval spec jq cannot print blocks", blocks(r, "sample.eval-spec.json could not be read by jq"), show(r));
+  r = agentGuard(AGENT_PASS, GOOD_INTAKE, { env: stubbed("openssl",
+    't="$(mktemp)"; cat > "$t"\nif [ "$*" = "dgst -sha256" ] && [ "$(head -c 1 "$t")" = "{" ]; then rm -f "$t"; exit 1; fi\n"$REAL" "$@" < "$t"; s=$?; rm -f "$t"; exit $s') });
+  check("an eval spec openssl cannot hash blocks", blocks(r, "could not hash sample.eval-spec.json with openssl."), show(r));
 }
 try { rmSync(work, { recursive: true, force: true }); } catch { /* best-effort scratch cleanup */ }
 console.log(failures ? `\nGUARD-SCAFFOLD: FAIL (${failures} failed, ${passed} passed)` : `\nGUARD-SCAFFOLD: OK (${passed} passed)`);

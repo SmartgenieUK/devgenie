@@ -23,7 +23,7 @@ const LEFTOVERS = ["task-pointer.off", "sessions.off", "tasks.jsonl", "closes.js
 const OWNERSHIP = ".devgenie/ownership.json";
 const OWNABLE = ["sessions", "cac", "test", "task", "raise", "coarch"]; // the practices whose install record has moved into the ownership record; the others keep their own file
 const FIXED_DIRS = [".devgenie/kit/task", ".devgenie/kit/raise", ".devgenie/kit/hitl", ".devgenie/kit/cac", ".devgenie/kit/test/files", ".devgenie/kit/test", ".devgenie/kit", ".devgenie/evidence-gate", ".devgenie/kit-incoming", ".devgenie/sessions", ".devgenie/events.lock"];
-const BUILT = ["state.json", "config.json", "intake.json", "gate.json", "profile.json", "design.json", "gate-ledger.jsonl"].map((p) => ".devgenie/" + p)
+const BUILT = ["state.json", "config.json", "intake.json", "intake-decision.json", "gate.json", "profile.json", "design.json", "gate-ledger.jsonl"].map((p) => ".devgenie/" + p)
   .concat([".claude/statusline.mjs", ".claude/statusline.sh", ".claude/hooks/record-tokens.sh"]);
 const PRACTICES = [
   ["task", ".devgenie/task-pointer.json", "../../task/scripts/task.mjs"],
@@ -42,6 +42,9 @@ const processHandler = (kit) => kit === "raise"
   : { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/cac-hook.mjs"], timeout: 10 };
 const BLOCK_FILE = ".devgenie/kit/hitl/PROJECT-PROCESS.md";
 const EVIDENCE = ".devgenie/evidence-gate/installed.json", EVIDENCE_SCRIPT = "../../evidence/scripts/install.mjs";
+// The gate's per-session read receipts (methodology/kit/evidence/files/.claude/hooks/evidence-gate.mjs readsFile). The gate appends to
+// them and keeps no fingerprint, so an edit cannot be told apart: they are named and kept, never deleted.
+const EVIDENCE_RECEIPT = /^\.devgenie\/evidence-gate\/reads-[A-Za-z0-9._-]+\.txt$/;
 const EVIDENCE_HOOKS = [
   { event: "UserPromptSubmit", matcher: undefined, mode: "remind" },
   { event: "PostToolUse", matcher: "Read|Write|Edit|MultiEdit", mode: "after" },
@@ -53,6 +56,8 @@ const plain = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 // recorded fingerprint taken over the raw, LF or CRLF form of the same text still matches (records written before this rule hold either).
 const eol = (b, to) => Buffer.from(Buffer.from(b).toString("latin1").replace(/\r?\n/g, to), "latin1");
 const digest = (b) => createHash("sha256").update(b).digest("hex");
+// The test installer's staging file, which a stopped run can leave. A record of an older version names none: it is derived from the record.
+const testStaging = (r) => `.devgenie/test-gate.install.${r.staging ?? digest(JSON.stringify(r)).slice(0, 16)}.tmp`;
 const owns = (recorded, b) => [Buffer.from(b), eol(b, "\n"), eol(b, "\r\n")].some((x) => digest(x) === recorded);
 const sameText = (a, b) => eol(a, "\n").equals(eol(b, "\n"));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -131,6 +136,7 @@ function readRecords(p) {
       }
       if (name === "task") {
         booleans(r, ["block"]);
+        if (["settings_created", "hooks_created", "end_created"].some((k) => k in r && typeof r[k] !== "boolean")) refuse("An install record has an unexpected flag.");
         if (r.block_sha !== undefined && !hashOk(r.block_sha)) refuse("An install record has an invalid block fingerprint.");
         if (!Array.isArray(r.settings) || r.settings.some((s) => !plain(s) || typeof s.event !== "string" || typeof s.command !== "string")) refuse("Unexpected task settings record.");
       } else if (name === "sessions") {
@@ -138,9 +144,15 @@ function readRecords(p) {
         if (["statusline_local", "local_created"].some((k) => k in r && typeof r[k] !== "boolean")) refuse("An install record has an unexpected flag.");
       } else {
         booleans(r, ["config_created", "settings_created", "hook_added"]);
+        if ("hooks_created" in r && typeof r.hooks_created !== "boolean") refuse("An install record has an unexpected flag.");
         const config = ".devgenie/" + (name === "test" ? "test-gate" : "cac") + ".json";
         add(config);
         if (r.config_created && !hashOk(r.config_sha)) refuse("An install record has an invalid configuration hash.");
+        if (name === "test") {
+          if (r.staging !== undefined && !/^[0-9a-f]{16}$/.test(r.staging)) refuse("An install record has an unexpected staging name.");
+          add(testStaging(r));
+          if (r.replaced !== undefined && (!plain(r.replaced) || !Object.values(r.replaced).every(hashOk))) refuse("An install record has an invalid file hash.");
+        }
         if (name === "cac") {
           if (!Array.isArray(r.directories) || new Set(r.directories).size !== r.directories.length) refuse("Unexpected recorded directories.");
           for (const dir of r.directories) {
@@ -185,7 +197,8 @@ function readRecords(p) {
   add(EVIDENCE);
   if (info(join(p.root, EVIDENCE))) {
     const m = jsonAt(p, EVIDENCE);
-    if (!plain(m) || !Array.isArray(m.files) || !Array.isArray(m.hooks) || m.hooks.some((h) => !EVIDENCE_HOOKS.some((e) => e.mode === h))) refuse("The evidence gate record has an unexpected shape.");
+    if (!plain(m) || !Array.isArray(m.files) || !Array.isArray(m.hooks) || m.hooks.some((h) => !EVIDENCE_HOOKS.some((e) => e.mode === h))
+      || ("settings_created" in m && typeof m.settings_created !== "boolean")) refuse("The evidence gate record has an unexpected shape.");
     for (const file of m.files) add(validPath(file));
     if (!info(fileURLToPath(new URL(EVIDENCE_SCRIPT, import.meta.url)))?.isFile()) refuse("A required undo script is missing: " + EVIDENCE_SCRIPT + ".");
     records.evidence = m;
@@ -235,7 +248,12 @@ function checkPath(p, target, directory) {
     if (i >= 0) probe = join(probe, parts[i]);
     const stat = info(probe);
     if (!stat) return;
-    if (stat.isSymbolicLink() || outside(relative(p.root, realpathSync(probe)))) refuse("A project path is a symbolic link, junction or outside the project: " + local(p.root, probe));
+    // A DevGenie hook can release a lock folder (.devgenie/events.lock) between this look and the resolve; a path that
+    // is gone by then is treated as absent, as above. Anything else that fails to resolve still throws.
+    // A link is refused before it is resolved, so a link to nowhere is never taken for a path that is gone.
+    let real;
+    if (!stat.isSymbolicLink()) try { real = realpathSync(probe); } catch (error) { if (error?.code === "ENOENT") return; throw error; }
+    if (stat.isSymbolicLink() || outside(relative(p.root, real))) refuse("A project path is a symbolic link, junction or outside the project: " + local(p.root, probe));
     if (i < parts.length - 1 || directory === true) {
       if (!stat.isDirectory()) refuse("A project directory cannot be checked: " + local(p.root, probe));
     } else if (directory === false && !stat.isFile()) refuse("A project file is not regular: " + local(p.root, probe));
@@ -259,7 +277,10 @@ function inventory(p, visit = () => {}, parents = []) {
     const stat = info(absolute);
     if (!stat) return;
     nodes.set(name, { type: stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "directory" : "file" });
-    if (stat.isDirectory() && !stat.isSymbolicLink()) for (const child of readdirSync(absolute).sort()) scan(name + "/" + child);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+    let children;
+    try { children = readdirSync(absolute); } catch (error) { if (error?.code === "ENOENT") { nodes.delete(name); return; } throw error; } // a released lock folder
+    for (const child of children.sort()) scan(name + "/" + child);
   }
   for (const name of [".claude", ".devgenie"]) scan(name);
   // Outside the cleanup trees, inspect only named parents and their immediate entries.
@@ -382,9 +403,9 @@ function projectPlan(p, data, nodes) {
       write(SETTINGS, next);
     }
   }
-  function owned(name, hash) {
+  function owned(name, ...hashes) {
     if (!has(name)) return;
-    if (bytes(name) && owns(hash, bytes(name))) remove(name);
+    if (bytes(name) && hashes.some((hash) => owns(hash, bytes(name)))) remove(name);
     else notice("kept: " + name + " (differs from the DevGenie original)", name);
   }
   const r = data.records;
@@ -410,9 +431,11 @@ function projectPlan(p, data, nodes) {
         if (!obj.hooks[entry.event].length) delete obj.hooks[entry.event];
         if (!Object.keys(obj.hooks).length) delete obj.hooks;
       }
-      saveSettings(obj, "task");
+      saveSettings(obj, "task", r.task.settings_created === true);
     }
     for (const [file, hash] of Object.entries(r.task.files)) owned(".claude/hooks/" + file, hash);
+    emptyDirectory(".claude/hooks");
+    if (!has(SETTINGS)) prune(".claude", ".");
     remove(".devgenie/task-pointer.json"); remove(".devgenie/task-pointer.off");
   }
   if (r.test) {
@@ -427,9 +450,10 @@ function projectPlan(p, data, nodes) {
       saveSettings(obj, "test", r.test.settings_created);
       if (!has(SETTINGS)) prune(".claude", ".");
     }
-    for (const [file, hash] of Object.entries(r.test.files)) owned(file, hash);
-    if (r.test.config_created) owned(".devgenie/test-gate.json", r.test.config_sha);
-    remove(".devgenie/test-gate.install.json");
+    const replaced = r.test.replaced ?? {}; // what an update that was stopped had still to replace
+    for (const [file, hash] of Object.entries(r.test.files)) owned(file, hash, replaced[file]);
+    if (r.test.config_created) owned(".devgenie/test-gate.json", r.test.config_sha, replaced[".devgenie/test-gate.json"]);
+    remove(".devgenie/test-gate.install.json"); remove(testStaging(r.test));
     const parents = new Set();
     for (const file of Object.keys(r.test.files)) {
       let dir = dirname(relative(p.root, resolve(p.root, file))).split(sep).join("/");
@@ -476,6 +500,7 @@ function projectPlan(p, data, nodes) {
     for (const dir of [...r.cac.directories].sort(deepest)) emptyDirectory(dir);
   }
   if (r.sessions) {
+    const had = { settings: has(SETTINGS), local: has(LOCAL_SETTINGS) }; // its undo removes .claude when emptied after deleting a settings file
     const statuses = [{ type: "command", command: 'sh "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.sh"' },
       { type: "command", command: 'node "${CLAUDE_PROJECT_DIR}/.devgenie/sessions/statusline.mjs"' }];
     if (has(SETTINGS) && (r.sessions.hook_added || r.sessions.statusline_added)) {
@@ -483,10 +508,11 @@ function projectPlan(p, data, nodes) {
       if (r.sessions.hook_added) {
         const groups = obj.hooks?.SessionEnd;
         const handler = { type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.devgenie/sessions/session-end.mjs"], timeout: 10 };
+        const ours = (groups ?? []).some((g) => (g.hooks ?? []).some((h) => same(h, handler))); // as the sessions undo: containers go only with its entry
         if (groups) obj.hooks.SessionEnd = groups.map((g) => ({ ...g, hooks: g.hooks.filter((h) => !same(h, handler)) }))
           .filter((g, i) => g.hooks.length || !groups[i].hooks.length || Object.keys(g).length > 1);
-        if (r.sessions.end_created && obj.hooks?.SessionEnd?.length === 0) delete obj.hooks.SessionEnd;
-        if (r.sessions.hooks_created && obj.hooks && !Object.keys(obj.hooks).length) delete obj.hooks;
+        if (ours && r.sessions.end_created && obj.hooks?.SessionEnd?.length === 0) delete obj.hooks.SessionEnd;
+        if (ours && r.sessions.hooks_created && obj.hooks && !Object.keys(obj.hooks).length) delete obj.hooks;
       }
       if (r.sessions.statusline_added && statuses.some((status) => same(obj.statusLine, status))) delete obj.statusLine;
       saveSettings(obj, "sessions", r.sessions.settings_created);
@@ -504,6 +530,7 @@ function projectPlan(p, data, nodes) {
     }
     for (const [file, hash] of Object.entries(r.sessions.files)) owned(file, hash);
     remove(".devgenie/sessions.install.json");
+    if ((had.settings && !has(SETTINGS)) || (had.local && !has(LOCAL_SETTINGS))) emptyDirectory(".claude");
   }
   if (r.raise) {
     const obj = settings(), pre = obj.hooks?.PreToolUse;
@@ -540,7 +567,7 @@ function projectPlan(p, data, nodes) {
       if (sameText(text(file.path), file.body)) remove(file.path, "removes: " + file.path + " (identical to the DevGenie starter; kept if you changed it)");
       else notice("kept: " + file.path + " (differs from the DevGenie original)", file.path);
       const dir = dirname(file.path).split(sep).join("/");
-      if (dir !== ".") emptyDirectory(dir);
+      if (dir !== ".") prune(dir, ".");
     }
     remove(".devgenie/kit/coarch.json");
   }
@@ -557,10 +584,12 @@ function projectPlan(p, data, nodes) {
         changed = true;
         if (kept.length) obj.hooks[event] = kept; else delete obj.hooks[event];
       }
-      if (changed) { if (!Object.keys(obj.hooks).length) delete obj.hooks; saveSettings(obj, "evidence gate"); }
+      if (changed) { if (!Object.keys(obj.hooks).length) delete obj.hooks; saveSettings(obj, "evidence gate", r.evidence.settings_created === true); }
     }
     for (const file of r.evidence.files) remove(file);
     remove(EVIDENCE);
+    for (const file of r.evidence.files) { const dir = dirname(file).split(sep).join("/"); if (dir !== ".") emptyDirectory(dir); }
+    if (!has(SETTINGS)) prune(".claude", ".");
   }
   for (const kit of PROCESS) {
     const m = r.process[kit];
@@ -589,6 +618,10 @@ function projectPlan(p, data, nodes) {
       if (same(JSON.parse(text(name)), {})) remove(name, "removes: " + name, true);
     } else if (name === "CLAUDE.md" && has(name) && !text(name).trim()) remove(name, "removes: " + name, true);
     if (has(name) && !reported.has(name)) notice("keeps: " + name + " (contains project content)", name);
+  }
+  // Named whether or not the evidence gate's record is still there (an earlier --remove deletes it).
+  for (const [name, node] of [...nodes]) {
+    if (node.type === "file" && EVIDENCE_RECEIPT.test(name)) notice("keeps: " + name + " (an evidence gate read receipt; delete it by hand if you no longer want it)", name);
   }
   emptyDirectory(".devgenie", true);
   for (const [name, node] of [...nodes].sort(([a], [b]) => a.localeCompare(b))) {
