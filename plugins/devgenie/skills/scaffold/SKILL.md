@@ -2,7 +2,7 @@
 name: scaffold
 description: Build the project skeleton (contracts, slice plan, verify ladder, metering) from a gate-passed foundation via the server-held scaffold prompt. Explicit invocation only.
 disable-model-invocation: true
-allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_scaffold_prompt", "mcp__plugin_devgenie_devgenie-core__get_scaffold_prompt", "mcp__devgenie-core__get_template", "mcp__plugin_devgenie_devgenie-core__get_template"]
+allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_scaffold_prompt", "mcp__plugin_devgenie_devgenie-core__get_scaffold_prompt", "mcp__devgenie-core__get_template", "mcp__plugin_devgenie_devgenie-core__get_template", "mcp__devgenie-core__record_decision", "mcp__plugin_devgenie_devgenie-core__record_decision", "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements"]
 ---
 
 You are running **/devgenie:scaffold**. The methodology is delivered by the server — you fetch it and execute it.

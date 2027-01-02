@@ -2,7 +2,7 @@
 name: foundation
 description: Capture the spec and produce ARCH.md via the server-held foundation prompt, then hand off to the rating gate. Explicit invocation only.
 disable-model-invocation: true
-allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_foundation_prompt", "mcp__plugin_devgenie_devgenie-core__get_foundation_prompt"]
+allowed-tools: [Bash, Read, Write, "mcp__devgenie-core__get_foundation_prompt", "mcp__plugin_devgenie_devgenie-core__get_foundation_prompt", "mcp__devgenie-core__record_decision", "mcp__plugin_devgenie_devgenie-core__record_decision", "mcp__devgenie-core__get_entitlements", "mcp__plugin_devgenie_devgenie-core__get_entitlements"]
 ---
 
 You are running **/devgenie:foundation**. The methodology is delivered by the server — you fetch it and execute it; you never invent or substitute it.
