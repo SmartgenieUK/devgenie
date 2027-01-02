@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(REPO, p), "utf8").split("\r").join("");
-const VERSION = "0.3.33";
+const VERSION = "0.3.34";
 const SERVER = "https://devgenie.smartgenie.co.uk/mcp";
 const OAUTH = {
   clientId: "devgenie-claude-code",

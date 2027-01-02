@@ -1,5 +1,11 @@
 # Changelog — the DevGenie plugin
 
+## 0.3.34
+
+- **Changed: your approvals are kept in your decision trail, on Pro.** When you approve your design in `/devgenie:foundation`, or your build plan in `/devgenie:scaffold`, DevGenie adds that approval to the signed trail that already holds your gate decisions. It records that you approved and the names of your project, task and session, never the document itself (BUG-78).
+- **Fixed: fewer permission prompts.** `/devgenie:foundation` and `/devgenie:scaffold` now pre-approve the two DevGenie tools this uses, so Claude Code doesn't stop to ask (BUG-78).
+- **Fixed: `/devgenie:gate` fills in every field of the decision it records:** the project, task, session, outcome and grade (BUG-78).
+
 ## 0.3.33
 
 - **Changed: sign in once more after this update.** DevGenie now has its own sign-in page, at `account.smartgenie.co.uk`. After you update, type `/reload-plugins`, run `/mcp`, choose `plugin:devgenie:devgenie-core` and select **Authenticate** (Reconnect is not enough). Then run `/devgenie:account` to check your account and plan.
